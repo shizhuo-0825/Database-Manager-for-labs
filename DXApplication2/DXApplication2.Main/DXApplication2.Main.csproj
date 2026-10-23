@@ -6,9 +6,9 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>DatabaseManager</AssemblyName>
     <ApplicationIcon>D:\projects\SHG\SHGManager\icon.ico</ApplicationIcon>
-    <Version>1.2.1</Version>
-    <AssemblyVersion>1.2.1.1</AssemblyVersion>
-    <FileVersion>1.2.1.1</FileVersion>
+    <Version>1.2.4</Version>
+    <AssemblyVersion>1.2.4.0</AssemblyVersion>
+    <FileVersion>1.2.2.0</FileVersion>
     <Company>Xinwei Lab, NUS</Company>
     <Product>Database Manager</Product>
   </PropertyGroup>

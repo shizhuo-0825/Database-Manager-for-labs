@@ -327,7 +327,7 @@ namespace DXApplication2.Main.Services
 
                 var directory = Path.GetDirectoryName(csv);
 
-                if (directory == null) break;
+                if (directory == null) continue;
 
 
                 var fields = directory

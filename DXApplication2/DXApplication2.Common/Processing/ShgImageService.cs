@@ -5,6 +5,7 @@ using DXApplication2.Common.Models;
 using DXApplication2.Common.Preprocessing;
 using DXApplication2.Common.Roi;
 using Microsoft.EntityFrameworkCore;
+using SixLabors.ImageSharp.PixelFormats;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -41,6 +42,7 @@ namespace DXApplication2.Common.Processing
             IProgress<(int current, int total, string status)>? progress = null,
             CancellationToken cancellationToken = default)
         {
+
             var result = new ProcessResult();
 
             // 加载 Image Background(可选)
@@ -57,7 +59,7 @@ namespace DXApplication2.Common.Processing
 
             // 加载 SHGImage ROI(可选)
             var roiTimestamps = RoiStore.ListTimestamps(RoiTags.SHGImage);
-            RoiRect? roi = roiTimestamps.Count > 0 ? RoiStore.Load(RoiTags.SHGImage, roiTimestamps[0]) : null;
+            RoiRect? roi = LoadActiveRoi(RoiTags.SHGImage);
 
             int total = records.Count;
             var counter = new Counter();
@@ -77,7 +79,21 @@ namespace DXApplication2.Common.Processing
 
             return result;
         }
+        private static RoiRect? LoadActiveRoi(string tag)
+        {
+            // 优先用 ActiveRoiState 里用户选的
+            var activeTs = ActiveRoiState.Get(tag);
+            if (!string.IsNullOrEmpty(activeTs))
+            {
+                var roi = RoiStore.Load(tag, activeTs);
+                if (roi != null) return roi;
+            }
 
+            // Fallback: 用最新
+            var timestamps = RoiStore.ListTimestamps(tag);
+            if (timestamps.Count == 0) return null;
+            return RoiStore.Load(tag, timestamps[0]);
+        }
         private static async Task ProcessBatchAsync(
             List<DataRecord> batch,
             double[,]? backgroundMatrix,

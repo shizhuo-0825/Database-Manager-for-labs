@@ -200,42 +200,55 @@ namespace DXApplication2.Modules.ViewModels
             DisplayRows.Clear();
             if (CurrentGroup == null || _originalRecords.Count == 0) return;
 
-            // 1. 决定哪些字段要显示为列
             var fieldsToShow = DetermineFieldsForColumns();
 
-            // 2. 为每个 Record 生成一行
+            // 当前组是否 PSHG(含 SHGImage,因为它也带 PSHG)
+            var groupTypeNames = CurrentGroup.GroupExperimentTypes
+                .Where(get => get.ExperimentType != null)
+                .Select(get => get.ExperimentType!.Name)
+                .ToHashSet();
+            bool isPshg = groupTypeNames.Contains("PSHG") || groupTypeNames.Contains("SHGImage");
+
             foreach (var record in _originalRecords)
             {
                 var row = new RecordDisplayRow { OriginalRecord = record };
-
-                // 固定列在前:Id
                 row["Id"] = record.Id;
 
-                // 物理量列(按 fieldsToShow 顺序)
                 var parsed = ParseExptParams(record.ExptParams);
                 foreach (var (columnHeader, param) in fieldsToShow)
                 {
                     if (parsed.TryGetValue(param.FieldName, out var raw))
-                    {
                         row[columnHeader] = FormatValue(param, raw);
-                    }
                     else if (param.FieldName == "ROI")
-                    {
-                        // ROI 特殊:直接显示 JSON 里的值(不是数值,不需格式化)
                         row[columnHeader] = "—";
-                    }
                     else
-                    {
                         row[columnHeader] = "—";
-                    }
                 }
 
-                // 固定列在后:Result + RowIndex
+                // PSHG 专属:|Analyzer − Polarizer| 取整
+                if (isPshg)
+                    row["|A−P|"] = ComputePolAngleLabel(parsed);
+
                 row["Result"] = record.ResultQuantity?.ToString("G4", CultureInfo.InvariantCulture) ?? "—";
                 row["RowIndex"] = record.RowIndex;
 
                 DisplayRows.Add(row);
             }
+        }
+
+        private static string ComputePolAngleLabel(Dictionary<string, string> parsed)
+        {
+            if (!TryGetD(parsed, "Probe_P_Polarizer", out var pol)) return "—";
+            if (!TryGetD(parsed, "Probe_P_Analyzer", out var ana)) return "—";
+            int v = (int)Math.Round(Math.Abs(pol - ana));
+            return v.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static bool TryGetD(Dictionary<string, string> parsed, string key, out double val)
+        {
+            val = 0;
+            if (!parsed.TryGetValue(key, out var s)) return false;
+            return double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out val);
         }
 
         // 决定哪些字段作为列显示,返回(列标题,对应的 Param)

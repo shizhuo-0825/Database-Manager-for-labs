@@ -234,7 +234,13 @@ namespace DXApplication2.Modules.ViewModels
             var timestamps = RoiStore.ListTimestamps(SelectedTag);
             foreach (var ts in timestamps) AvailableTimestamps.Add(ts);
 
-            SelectedTimestamp = AvailableTimestamps.FirstOrDefault();
+            // 优先恢复之前用户选中的;不存在或找不到再退回 latest
+            var previouslyActive = ActiveRoiState.Get(SelectedTag);
+            SelectedTimestamp = (!string.IsNullOrEmpty(previouslyActive)
+                                 && AvailableTimestamps.Contains(previouslyActive))
+                ? previouslyActive
+                : AvailableTimestamps.FirstOrDefault();
+
             RaisePropertyChanged(nameof(CurrentRoi));
             RenderRequested?.Invoke(this, EventArgs.Empty);
         }

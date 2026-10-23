@@ -139,6 +139,9 @@ namespace DXApplication2.Common.Processing
             PreprocessingConfig preprocConfig,
             BackgroundConfig bgConfig)
         {
+            System.Diagnostics.Debug.WriteLine(
+                $"[PROC] rec#{rec.Id} PSHG=[{pshgRoi.RowStart},{pshgRoi.RowEnd},{pshgRoi.ColStart},{pshgRoi.ColEnd}] " +
+                $"BG=[{bgRoi.RowStart},{bgRoi.RowEnd},{bgRoi.ColStart},{bgRoi.ColEnd}]");
             if (string.IsNullOrEmpty(rec.ImageFilePath))
                 throw new InvalidOperationException("Record has no ImageFilePath.");
 

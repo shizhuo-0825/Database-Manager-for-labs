@@ -267,10 +267,18 @@ namespace DXApplication2.Main.ViewModels
 
             if (existing != null)
             {
-                // 已存在:更新 ImportedAt(记录用户最近一次打开的时间)
                 existing.ImportedAt = DateTime.Now;
                 await db.SaveChangesAsync();
-                return;
+            }
+            else
+            {
+                var folder = new DataFolder
+                {
+                    FolderPath = _currentFolder,
+                    ImportedAt = DateTime.Now
+                };
+                db.DataFolders.Add(folder);
+                await db.SaveChangesAsync();
             }
             try
             {
@@ -439,6 +447,7 @@ namespace DXApplication2.Main.ViewModels
                 splash.Close();
                 System.Windows.MessageBox.Show(ex.Message, "Process Error");
             }
+            Messenger.Default.Send(new RefreshCurrentModuleMessage { FolderPath = _currentFolder });
         }
         private async void ExecutePolarPlot(bool withFill)
         {
