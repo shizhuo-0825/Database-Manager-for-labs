@@ -246,20 +246,16 @@ namespace DXApplication2.Main.ViewModels
 
         private async Task ExecuteDataOpenFolder()
         {
-            // 1. 弹出文件夹选择器
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Select Data Folder" };
             if (dialog.ShowDialog() != true) return;
 
             _currentFolder = dialog.FolderName;
 
-            // 广播文件夹改变消息,所有 Module 都会收到并按此过滤
             Messenger.Default.Send(new FolderChangedMessage
             {
                 FolderPath = _currentFolder
             });
 
-
-            // 2. 判断路径是否已存在
             using var db = new AppDbContext();
 
             var existing = await db.DataFolders
@@ -268,41 +264,28 @@ namespace DXApplication2.Main.ViewModels
             if (existing != null)
             {
                 existing.ImportedAt = DateTime.Now;
-                await db.SaveChangesAsync();
             }
             else
             {
-                var folder = new DataFolder
+                db.DataFolders.Add(new DataFolder
                 {
                     FolderPath = _currentFolder,
                     ImportedAt = DateTime.Now
-                };
-                db.DataFolders.Add(folder);
-                await db.SaveChangesAsync();
+                });
             }
+            await db.SaveChangesAsync();
+
             try
             {
-                var folder = new DataFolder
-                {
-                    FolderPath = _currentFolder,
-                    ImportedAt = DateTime.Now
-                };
-
-                db.DataFolders.Add(folder);
-                await db.SaveChangesAsync();
                 await new ImportService().IncrementalImportAsync();
-                //MessageBox.Show($"导入成功!\n路径: {folderPath}\nID: {folder.Id}","完成",MessageBoxButton.OK,MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    $"Failed to load:\n{ex.Message}",
-                    "Error",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                var msg = ex.Message;
+                var inner = ex.InnerException;
+                while (inner != null) { msg += "\n--- " + inner.Message; inner = inner.InnerException; }
+                MessageBox.Show($"Failed to load:\n{msg}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-
-            
         }
         private void ExecuteSave()
         {
