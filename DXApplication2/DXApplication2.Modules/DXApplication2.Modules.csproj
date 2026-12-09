@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="DevExpress.Wpf" Version="24.1.5" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="OpenCvSharp4.Windows" Version="4.13.0.20260627" />
   </ItemGroup>
 
@@ -15,6 +16,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Update="Views\AgentChatWindow.xaml.cs">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Update="Views\PlotModuleView.xaml.cs">
       <SubType>Code</SubType>
     </Compile>

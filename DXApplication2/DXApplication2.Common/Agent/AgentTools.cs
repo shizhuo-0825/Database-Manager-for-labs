@@ -1,0 +1,327 @@
+﻿using Microsoft.EntityFrameworkCore;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+
+namespace DXApplication2.Common.Agent
+{
+    public class AgentConfig
+    {
+        public string ApiKey { get; set; } = "key";
+        public string Model { get; set; } = "deepseek-flash";
+        public int MaxTokens { get; set; } = 4096;
+        public string BaseUrl { get; set; } = "https://api.deepseek.com/anthropic/v1/messages";
+        public int MaxIterations { get; set; } = 12;
+    }
+
+    public static class AgentTools
+    {
+        private static readonly JsonSerializerOptions J = new() { WriteIndented = false };
+
+        public static async Task<string> GetGroupProfileAsync(int groupId)
+        {
+            var p = await GroupProfiler.BuildProfileAsync(groupId);
+            return p == null ? "{\"error\":\"group not found\"}" : JsonSerializer.Serialize(p, J);
+        }
+
+        public static async Task<string> GetSeriesAsync(int groupId)
+            => JsonSerializer.Serialize(await GroupProfiler.BuildSeriesAsync(groupId), J);
+
+        public static async Task<string> RunSqlAsync(string sql, int maxRows = 500)
+        {
+            var q = (sql ?? "").Trim().TrimEnd(';').Trim();
+            if (q.Length == 0) return "{\"error\":\"empty sql\"}";
+            if (q.Contains(';')) return "{\"error\":\"only a single statement allowed\"}";
+            var head = q.TrimStart('(', ' ', '\t', '\r', '\n')
+                        .Split(new[] { ' ', '\t', '\n', '\r', '(' }, 2)[0].ToUpperInvariant();
+            if (head != "SELECT" && head != "WITH")
+                return "{\"error\":\"only read-only SELECT/WITH queries are allowed\"}";
+
+            using var ctx = new DXApplication2.Common.Data.AppDbContext();
+            var csb = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(ctx.Database.GetConnectionString())
+            {
+                Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly
+            };
+            using var conn = new Microsoft.Data.Sqlite.SqliteConnection(csb.ToString());
+            await conn.OpenAsync();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = q;
+            cmd.CommandTimeout = 15;
+
+            try
+            {
+                using var reader = await cmd.ExecuteReaderAsync();
+                var cols = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList();
+                var rows = new List<object?[]>();
+                bool truncated = false;
+                while (await reader.ReadAsync())
+                {
+                    if (rows.Count >= maxRows) { truncated = true; break; }
+                    var row = new object?[reader.FieldCount];
+                    for (int i = 0; i < reader.FieldCount; i++)
+                        row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    rows.Add(row);
+                }
+                return JsonSerializer.Serialize(new { columns = cols, rows, row_count = rows.Count, truncated }, J);
+            }
+            catch (Exception ex)
+            {
+                return JsonSerializer.Serialize(new { error = ex.Message });
+            }
+        }
+        public static async Task<string> FindGroupsAsync(string query, int max = 30)
+        {
+            var tokens = (query ?? "").Split(new[] { ' ', '_', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            using var ctx = new DXApplication2.Common.Data.AppDbContext();
+
+            var q = ctx.DataGroups.Where(g => !g.IsDeleted);
+            foreach (var tk in tokens)
+            {
+                var t = tk;   // 每个 token 都要命中 Material
+                q = q.Where(g => Microsoft.EntityFrameworkCore.EF.Functions.Like(g.Material, "%" + t + "%"));
+            }
+
+            var list = await q.OrderByDescending(g => g.ExperimentDate).ThenByDescending(g => g.Id)
+                .Take(max)
+                .Select(g => new { g.Id, g.Material, Date = g.ExperimentDate })
+                .ToListAsync();
+
+            return JsonSerializer.Serialize(new { count = list.Count, groups = list });
+        }
+    }
+
+    public class ShgAgent
+    {
+        private static readonly HttpClient Http = new();
+        private readonly AgentConfig _cfg;
+        public ShgAgent(AgentConfig cfg) { _cfg = cfg; }
+        public JsonArray History => _messages;
+        private Action<string>? _onImage;
+        public void LoadHistory(JsonArray msgs)
+        {
+            _messages.Clear();
+            foreach (var m in msgs) _messages.Add(m!.DeepClone());
+        }
+        private const string SystemPrompt =
+        "Format answers in Markdown: use headings, **bold**, bullet lists, Markdown tables, and LaTeX math ($...$ inline, $$...$$ block) when helpful. Keep it clean and readable. \n" +
+        "You are a data-analysis assistant embedded in an SHG (second-harmonic generation) lab database app.\n" +
+        "\n" +
+        "Data facts:\n" +
+        "- A \"group\" is one measurement (a CSV + its time-ordered records).\n" +
+        "- Each record's parameters are JSON in DataRecords.ExptParams. The field catalog (names/units) is the ExperimentParams table. Read a field with json_extract(ExptParams,'$.FieldName').\n" +
+        "- Groups carry Source/Method/Pump tags via GroupExperimentTypes + ExperimentType.\n" +
+        "- \"Neighbors\" / \"up and down\" = temporally adjacent groups in the SAME series (same material/flake/config). Use get_series.\n" +
+        "\n" +
+        "How to reason:\n" +
+        "- Prefer get_group_profile / get_series: precomputed facts (datetime, parsed material, full params INCLUDING held-constant values, sweep inner/outer, coverage, LastCycleComplete, neighbors). A constant can still matter (e.g. a B field held fixed) — never ignore constants.\n" +
+        "- Incomplete/superseded: use coverage.LastCycleComplete and compare SweptRanges across series neighbors (a range that is a strict subset of a complete neighbor may be an abandoned earlier attempt). ResultFilledRatio is PROCESSING progress, not measurement completeness.\n" +
+        "- For anything profiles don't answer, use run_sql (read-only). Never guess numbers — query them, and briefly show the SQL.\n" +
+        "- Material tokens are free text; infer which is material/flake/thickness but say when guessing.\n" +
+        "- Be concise and honest. If a tool errors or data is missing, say so, don't invent." +
+        "SCHEMA (SQLite, exact column names):\r\n- DataGroups(Id PK, Material, ExperimentDate, CsvPath, CsvHash, Notes, Extras, IsDeleted, IsHidden)\r\n- DataRecords(Id PK, DataGroupId FK->DataGroups.Id, RecordName, RowIndex, ImageFilePath, ResultQuantity, ResultPath, ExptParams JSON, IsDeleted, IsHidden)\r\n- ExperimentType(Id PK, Name, Category)              -- Category in {Source,Method,Pump,None}\r\n- ExperimentParams(Id PK, FieldName, DisplayName, Unit, IsDeprecated, DisplayOrder, ExperimentTypeId)\r\n- GroupExperimentType(Id PK, DataGroupId, ExperimentTypeId)\r\n- Collections(Id PK, Name, Description, DefaultPlotTemplate)\r\n- CollectionMembers(Id PK, DataGroupId, CollectionId)\r\nNotes: primary keys are always 'Id'; the group FK is always 'DataGroupId'. Read ExptParams fields with json_extract(ExptParams,'$.FieldName'). ResultQuantity is REAL/NULL (never compare to '')."+
+        "- NRecords, OuterSteps and all coverage INCLUDE IsHidden rows (hidden = user-marked duplicate/bad retakes, excluded from processing & plotting). coverage.HiddenRecords = how many are hidden; effective measurement ≈ NRecords − HiddenRecords. Say so whenever hidden rows affect the counts."+
+            "- To make a chart: compute the data yourself (run_sql with GROUP BY/filters as needed), then call plot_series with explicit x/y arrays. The chart is shown to the user automatically — don't dump raw numbers unless asked. Note: anything using intensity/Result needs ResultQuantity to be filled; if it's NULL, say so instead of plotting empty data.";
+
+        private static JsonArray ToolsSchema()
+        {
+            JsonObject IdTool(string name, string desc) => new()
+            {
+                ["name"] = name,
+                ["description"] = desc,
+                ["input_schema"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject { ["group_id"] = new JsonObject { ["type"] = "integer" } },
+                    ["required"] = new JsonArray { "group_id" }
+                }
+            };
+
+            JsonObject PlotSchema() => new()
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["type"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "line", "scatter" } },
+                    ["title"] = new JsonObject { ["type"] = "string" },
+                    ["xlabel"] = new JsonObject { ["type"] = "string" },
+                    ["ylabel"] = new JsonObject { ["type"] = "string" },
+                    ["series"] = new JsonObject
+                    {
+                        ["type"] = "array",
+                        ["items"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["properties"] = new JsonObject
+                            {
+                                ["label"] = new JsonObject { ["type"] = "string" },
+                                ["x"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "number" } },
+                                ["y"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "number" } }
+                            },
+                            ["required"] = new JsonArray { "x", "y" }
+                        }
+                    }
+                },
+                ["required"] = new JsonArray { "series" }
+            };
+
+            return new JsonArray
+    {
+        IdTool("get_group_profile",
+            "Precomputed profile of one group: datetime, parsed material, param stats (incl constants + HiddenRecords), sweep, coverage, neighbors."),
+
+        IdTool("get_series",
+            "All groups in the same series as the given group, time-ordered, with neighbors and completeness. Use for up/down-group reasoning."),
+
+        new JsonObject
+        {
+            ["name"] = "find_groups",
+            ["description"] = "Fuzzy-find groups by name/material tokens. Each space-separated token must appear in DataGroups.Material (e.g. 'CrNb3S6 0101 350'). Returns candidates with Id, Material, ExperimentDate. Use this to turn a user's named group into a group_id — never ask the user for an Id.",
+            ["input_schema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject { ["query"] = new JsonObject { ["type"] = "string" } },
+                ["required"] = new JsonArray { "query" }
+            }
+        },
+
+        new JsonObject
+        {
+            ["name"] = "run_sql",
+            ["description"] = "Run ONE read-only SQL (SELECT/WITH) against SQLite; returns rows (capped). Tables: DataGroups(Id,Material,ExperimentDate,CsvPath,CsvHash,Notes,Extras,IsDeleted,IsHidden), DataRecords(Id,DataGroupId,RecordName,RowIndex,ImageFilePath,ResultQuantity,ResultPath,ExptParams JSON,IsDeleted,IsHidden), ExperimentType(Id,Name,Category), ExperimentParams(Id,FieldName,DisplayName,Unit,IsDeprecated,DisplayOrder,ExperimentTypeId), GroupExperimentType(Id,DataGroupId,ExperimentTypeId), Collections, CollectionMembers. Primary keys are 'Id'; group FK is 'DataGroupId'. Read ExptParams with json_extract(ExptParams,'$.Field').",
+            ["input_schema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject { ["sql"] = new JsonObject { ["type"] = "string" } },
+                ["required"] = new JsonArray { "sql" }
+            }
+        },
+
+        new JsonObject
+        {
+            ["name"] = "plot_series",
+            ["description"] = "Render a chart inline in the chat (PNG), using the app's current plot style. Compute the data yourself first (run_sql with GROUP BY/filters as needed), then pass explicit x/y arrays — not field names. E.g. intensity-vs-temperature at a fixed polarizer angle, or max-intensity per temperature.",
+            ["input_schema"] = PlotSchema()
+        }
+    };
+        }
+        
+
+        private string ResolveApiKey()
+        {
+            var key = (_cfg.ApiKey ?? "").Trim();
+            if (string.IsNullOrEmpty(key))
+                throw new InvalidOperationException("API key is empty. Set AgentConfig.ApiKey to your real DeepSeek key.");
+            for (int i = 0; i < key.Length; i++)
+                if (key[i] > 127)
+                    throw new InvalidOperationException(
+                        $"API key has a non-ASCII character at index {i} (U+{(int)key[i]:X4}). " +
+                        "你多半在调用点留了中文占位(比如 \"你的key\")。请把 ApiKey 换成真实 key。");
+            return key;
+        }
+        private readonly JsonArray _messages = new();
+        
+        public void ResetConversation() => _messages.Clear();
+        public async Task<string> AskAsync(string userQuestion, Action<string>? onTrace = null, Action<string>? onImage = null)
+        {
+            var apiKey = ResolveApiKey();
+            _onImage = onImage;
+            _messages.Add(new JsonObject { ["role"] = "user", ["content"] = userQuestion });
+
+            for (int iter = 0; iter < _cfg.MaxIterations; iter++)
+            {
+                var body = new JsonObject
+                {
+                    ["model"] = _cfg.Model,
+                    ["max_tokens"] = _cfg.MaxTokens,
+                    ["system"] = SystemPrompt,
+                    ["tools"] = ToolsSchema(),
+                    ["messages"] = _messages.DeepClone()
+                };
+
+                using var req = new HttpRequestMessage(HttpMethod.Post, _cfg.BaseUrl);
+                req.Headers.Add("x-api-key", apiKey);
+                req.Headers.Add("anthropic-version", "2023-06-01");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+                using var resp = await Http.SendAsync(req);
+                var txt = await resp.Content.ReadAsStringAsync();
+                if (!resp.IsSuccessStatusCode) return $"[API error {(int)resp.StatusCode}] {txt}";
+
+                var root = JsonNode.Parse(txt)?.AsObject();
+                var content = root?["content"]?.AsArray();
+                if (content == null) return $"[unexpected response] {txt}";
+                var stop = (string?)root!["stop_reason"];
+
+                _messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = content.DeepClone() });
+
+                if (stop == "tool_use")
+                {
+                    var results = new JsonArray();
+                    foreach (var block in content)
+                    {
+                        if ((string?)block!["type"] != "tool_use") continue;
+                        var name = (string)block["name"]!;
+                        var input = block["input"]!.AsObject();
+                        var id = (string)block["id"]!;
+                        onTrace?.Invoke($"[tool] {name} {input.ToJsonString()}");
+                        var result = await Dispatch(name, input);
+                        onTrace?.Invoke($"[result] {(result.Length > 400 ? result[..400] + "…" : result)}");
+                        results.Add(new JsonObject
+                        {
+                            ["type"] = "tool_result",
+                            ["tool_use_id"] = id,
+                            ["content"] = result
+                        });
+                    }
+                    _messages.Add(new JsonObject { ["role"] = "user", ["content"] = results });
+                    continue;
+                }
+
+                var sb = new StringBuilder();
+                foreach (var block in content)
+                    if ((string?)block!["type"] == "text") sb.Append((string?)block["text"]);
+                return sb.ToString();
+            }
+            return "[stopped: reached max iterations]";
+        }
+
+        private static int GroupId(JsonObject input)
+        {
+            var n = input["group_id"]!;
+            return n.GetValueKind() == JsonValueKind.String ? int.Parse(n.GetValue<string>()) : n.GetValue<int>();
+        }
+
+        private async Task<string> Dispatch(string name, JsonObject input)   // 去掉了 static
+        {
+            try
+            {
+                switch (name)
+                {
+                    case "get_group_profile": return await AgentTools.GetGroupProfileAsync(GroupId(input));
+                    case "get_series": return await AgentTools.GetSeriesAsync(GroupId(input));
+                    case "run_sql": return await AgentTools.RunSqlAsync(input["sql"]!.GetValue<string>());
+                    case "plot_series":
+                        {
+                            var png = AgentPlot.RenderSeriesPng(input);
+                            _onImage?.Invoke(Convert.ToBase64String(png));   // 旁路给 UI
+                            int ns = input["series"]?.AsArray()?.Count ?? 0;
+                            return JsonSerializer.Serialize(new
+                            {
+                                ok = true,
+                                note = $"Rendered {((string?)input["type"] ?? "line")} plot with {ns} series and showed it to the user."
+                            });
+                        }
+                    case "find_groups":
+                        return await AgentTools.FindGroupsAsync(input["query"]!.GetValue<string>());
+                    default: return $"{{\"error\":\"unknown tool {name}\"}}";
+                }
+            }
+            catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }); }
+        }
+    }
+}

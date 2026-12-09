@@ -191,6 +191,11 @@
                 </dxr:RibbonPage>
                 <dxr:RibbonPage x:Name="ribbonPage_Main" Caption="View">
                     <dxr:RibbonPageGroup x:Name="ribbonPageGroup_Main">
+                        <dxb:BarButtonItem 
+                            Content="Agent" 
+                            Command="{Binding OpenAgentCommand}"
+                            LargeGlyph="/DXApplication2.Common;component/Images/iconAgent.png"
+                            RibbonStyle="Large"/>
                         <dxr:RibbonGalleryBarItem x:Name="ribbonGalleryBarItem_Theme">
                             <dxmvvm:Interaction.Behaviors>
                                 <dxr:RibbonGalleryItemThemeSelectorBehavior/>

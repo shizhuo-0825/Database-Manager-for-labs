@@ -82,6 +82,9 @@ namespace DXApplication2.Main.ViewModels
         public DelegateCommand PolarHeatmapCommand { get; }
         public DelegateCommand ContourCommand { get; }
         public DelegateCommand PolarContourCommand { get; }
+        public DelegateCommand OpenAgentCommand { get; }
+        private DXApplication2.Modules.Views.AgentChatWindow? _agentWindow;
+
         // ========== Constructor ==========
         // ViewModelSource 要求构造函数是 protected
         protected MainViewModel()
@@ -116,6 +119,19 @@ namespace DXApplication2.Main.ViewModels
             PolarHeatmapCommand = new DelegateCommand(ExecutePolarHeatmap);
             ContourCommand = new DelegateCommand(ExecuteContour);
             PolarContourCommand = new DelegateCommand(ExecutePolarContour);
+            OpenAgentCommand = new DelegateCommand(() =>
+            {
+                if (_agentWindow == null || !_agentWindow.IsVisible)
+                {
+                    _agentWindow = new DXApplication2.Modules.Views.AgentChatWindow();
+                    _agentWindow.Closed += (_, _) => _agentWindow = null;
+                    _agentWindow.Show();   // 非模态,可一直开着
+                }
+                else
+                {
+                    _agentWindow.Activate();   // 已开则激活到前台
+                }
+            });
             System.Threading.Tasks.Task.Run(() =>
             {
                 using var db = new AppDbContext();
@@ -303,6 +319,7 @@ namespace DXApplication2.Main.ViewModels
         private void ExecuteRefresh()
         {
             // 广播 Refresh 消息,同时带上当前的 Folder(如果有)
+
             Messenger.Default.Send(new RefreshCurrentModuleMessage
             {
                 FolderPath = _currentFolder

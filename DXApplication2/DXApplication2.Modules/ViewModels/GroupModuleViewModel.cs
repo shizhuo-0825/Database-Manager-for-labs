@@ -353,16 +353,32 @@ namespace DXApplication2.Modules.ViewModels
             }
         }
 
-        private void OpenRecords(DataGroupRowViewModel? row)
+        private async void OpenRecords(DataGroupRowViewModel? row)
         {
             if (row == null) return;
+            var agent = new DXApplication2.Common.Agent.ShgAgent(
+            new DXApplication2.Common.Agent.AgentConfig());
 
+            var answer = await agent.AskAsync(
+                "组 5627 和它前后的组是什么关系?这个序列里有没有废弃/没扫完的数据?",
+                t => System.Diagnostics.Debug.WriteLine(t));   // onTrace 把每次 tool 调用和 SQL 打到 Output
+
+            System.Diagnostics.Debug.WriteLine(answer);
             // 广播消息:请求打开 Records tab,显示该 Group
             Messenger.Default.Send(new OpenRecordsForGroupMessage
             {
                 GroupId = row.Id
             });
         }
+        //private void OpenRecords(DataGroupRowViewModel? row)
+        //{
+        //    if (row == null) return;
+        //    // 广播消息:请求打开 Records tab,显示该 Group
+        //    Messenger.Default.Send(new OpenRecordsForGroupMessage
+        //    {
+        //        GroupId = row.Id
+        //    });
+        //}
         private async Task AddToCollectionAsync()
         {
             var ids = _selectedRows.Where(r => r.OriginalGroup != null)
