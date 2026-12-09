@@ -21,7 +21,11 @@ namespace DXApplication2.Modules.Views
                 notify.CollectionChanged += OnSelectedItemsChanged;
             }
         }
-
+        private void AddToCollectionClick(object sender, DevExpress.Xpf.Bars.ItemClickEventArgs e)
+        {
+            if (DataContext is GroupModuleViewModel vm)
+                vm.AddToCollectionCommand.Execute(null);
+        }
         private void OnSelectedItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
             System.Diagnostics.Debug.WriteLine($"[GroupModule] SelectedItems changed. Count={MainGrid.SelectedItems.Count}");

@@ -18,7 +18,10 @@ namespace DXApplication2.Common.Messages
     {
         public string? FolderPath { get; set; }
     }
-
+    public class RefreshCollectionsMessage {
+    }
+    public class OpenRecordsForCollectionMessage { public int CollectionId { get; set; } }
+    public class LoadRecordsForCollectionMessage { public int CollectionId { get; set; } }
     // 用户在 Group Module 里双击了某个 Group,请求跳转到 Records
     public class OpenRecordsForGroupMessage
     {
@@ -96,4 +99,5 @@ namespace DXApplication2.Common.Messages
         public int GroupId { get; set; }
         public string GroupName { get; set; } = "";
     }
+    
 }

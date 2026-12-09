@@ -1,6 +1,7 @@
 ﻿using DXApplication2.Common.Data;
 using DXApplication2.Common.Models;
 using Microsoft.EntityFrameworkCore;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -53,7 +54,7 @@ namespace DXApplication2.Common.Processing
                 var group = groups.FirstOrDefault(g => g.Id == byGroup[0].Key);
                 if (group == null) return result;
 
-                var groupingField = DetermineGroupingField(group, allParams);
+                var groupingField = DetermineGroupingField(group, allParams, byGroup[0]);
 
                 if (!string.IsNullOrEmpty(groupingField))
                 {
@@ -118,23 +119,36 @@ namespace DXApplication2.Common.Processing
         // ============================================================
         // 辅助:决定分组字段(Method/Pump 类型关联的 Params 里 Id 最小的)
         // ============================================================
-        private static string DetermineGroupingField(DataGroup group, List<ExperimentParams> allParams)
+        private static string DetermineGroupingField(DataGroup group, List<ExperimentParams> allParams, IEnumerable<DataRecord> records)
         {
             var methodPumpTypeIds = group.GroupExperimentTypes
                 .Where(get => get.ExperimentType != null)
                 .Where(get => get.ExperimentType.Category == "Method" || get.ExperimentType.Category == "Pump")
-                .Select(get => get.ExperimentType.Id)
-                .ToHashSet();
-
+                .Select(get => get.ExperimentType.Id).ToHashSet();
             if (methodPumpTypeIds.Count == 0) return "";
 
-            var candidate = allParams
+            var candidates = allParams
                 .Where(p => p.ExperimentTypeId.HasValue && methodPumpTypeIds.Contains(p.ExperimentTypeId.Value))
-                .Where(p => !p.IsDeprecated)
-                .OrderBy(p => p.Id)
-                .FirstOrDefault();
+                .Where(p => !p.IsDeprecated).Select(p => p.FieldName).ToHashSet();
+            if (candidates.Count == 0) return "";
 
-            return candidate?.FieldName ?? "";
+            // 把“整组 records 当作一个片段集合”不行;这里要的是哪个候选字段在组内变化最大 → 用它来分组
+            var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase);  // exclude = 非候选的一切
+                                                                              // 技巧:对每个候选字段单独算组内归一化离散度,取最大
+            string best = ""; double bestScore = -1;
+            var recJsons = records.Select(r => r.ExptParams ?? "{}").ToList();
+            foreach (var f in candidates)
+            {
+                var vals = recJsons
+                    .Select(j => LegendVariableSelector.SegmentMean(new[] { j }, f))
+                    .Where(v => v.HasValue).Select(v => v!.Value).ToList();
+                if (vals.Distinct().Count() < 2) continue;
+                double m = vals.Average(); double denom = Math.Abs(m) < 1e-12 ? 1 : Math.Abs(m);
+                double sd = Math.Sqrt(vals.Select(x => (x - m) * (x - m)).Average());
+                double score = sd / denom;
+                if (score > bestScore) { bestScore = score; best = f; }
+            }
+            return best;
         }
 
         // ============================================================

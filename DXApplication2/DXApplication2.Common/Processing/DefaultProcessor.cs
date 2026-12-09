@@ -1,6 +1,7 @@
 ﻿using DXApplication2.Common.Data;
 using DXApplication2.Common.Models;
 using Microsoft.EntityFrameworkCore;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -49,7 +50,14 @@ namespace DXApplication2.Common.Processing
             };
 
             var byGroup = context.Records.GroupBy(r => r.DataGroupId).ToList();
-
+            var exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { xFieldName };
+            var segJson = byGroup
+                .Select(g => (IReadOnlyList<string>)g.Select(r => r.ExptParams ?? "{}").ToList())
+                .ToList();
+            string? legendField = byGroup.Count > 1
+                ? LegendVariableSelector.PickDiscriminatingField(segJson, exclude) : null;
+            var legParam = legendField != null
+                ? allParams.FirstOrDefault(p => p.FieldName == legendField) : null;
             foreach (var groupRecs in byGroup)
             {
                 var group = groups.FirstOrDefault(g => g.Id == groupRecs.Key);
@@ -79,9 +87,16 @@ namespace DXApplication2.Common.Processing
                 pairs.Sort((a, b) => a.x.CompareTo(b.x));
                 if (pairs.Count == 0) continue;
 
-                var label = byGroup.Count > 1
-                    ? $"{group.Material}, {group.ExperimentDate:yyyy.MM.dd}"
-                    : "";
+                string label;
+                if (byGroup.Count <= 1) label = "";
+                else if (legendField != null &&
+                         LegendVariableSelector.SegmentMean(groupRecs.Select(r => r.ExptParams ?? "{}").ToList(), legendField) is double mv)
+                {
+                    var unit = legParam?.Unit ?? "";
+                    var num = LegendVariableSelector.Format(mv);
+                    label = string.IsNullOrEmpty(unit) ? num : $"{num} {unit}";
+                }
+                else label = $"{group.Material}, {group.ExperimentDate:yyyy.MM.dd}";
 
                 result.Curves.Add(new Curve
                 {

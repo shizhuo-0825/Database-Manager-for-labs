@@ -92,45 +92,54 @@ namespace DXApplication2.Common.Processing
             }
             if (currentSegment.Count > 0) segments.Add(currentSegment);
 
-            // 4. 每个片段生成 Curve
-            var crossCurves = new List<Curve>();
-            var coCurves = new List<Curve>();
-
+            // 4. 先把片段归类成 co / cross(保留片段,不立即命名)
+            var crossSegs = new List<List<int>>();
+            var coSegs = new List<List<int>>();
             foreach (var seg in segments)
             {
-                if (seg.Count < 2) continue;   // 太短不成曲线
-
-                // 判断 cross / co(用片段第一个 record 的 analyzer/polarizer 差)
+                if (seg.Count < 2) continue;
                 var first = parsed[seg[0]];
-                var diff = Math.Abs(first.Analyzer!.Value - first.Polarizer!.Value);
-                // 归一化到 0-90(考虑周期性)
-                diff = NormalizeAngleDiff(diff);
-
-                bool isCross = diff > CrossCoThreshold;
-                var startRowIndex = first.Record.RowIndex;
-                var label = isCross ? $"cross_{startRowIndex}" : $"co_{startRowIndex}";
-
-                var xs = seg.Select(i => ApplyOffset(parsed[i].Polarizer!.Value)).ToArray();
-                var ys = seg.Select(i => parsed[i].Signal).ToArray();
-
-                var curve = new Curve { X = xs, Y = ys, Label = label };
-                if (isCross) crossCurves.Add(curve);
-                else coCurves.Add(curve);
-
-                result.Curves.Add(curve);
+                var diff = NormalizeAngleDiff(Math.Abs(first.Analyzer!.Value - first.Polarizer!.Value));
+                (diff > CrossCoThreshold ? crossSegs : coSegs).Add(seg);
             }
 
-            // 5. Averaged cross / co
-            if (crossCurves.Count > 0)
+            var exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { PolarizerField, AnalyzerField };
+
+            // 本类内每段的 json 列表 → 挑区分变量 → 命名
+            List<Curve> BuildClass(List<List<int>> segs, string cls)
             {
-                var avg = AverageCurves(crossCurves, "averaged_cross");
-                if (avg != null) result.Curves.Add(avg);
+                var curves = new List<Curve>();
+                var segJson = segs
+                    .Select(s => (IReadOnlyList<string>)s.Select(i => parsed[i].Record.ExptParams ?? "{}").ToList())
+                    .ToList();
+                var field = LegendVariableSelector.PickDiscriminatingField(segJson, exclude);
+
+                for (int k = 0; k < segs.Count; k++)
+                {
+                    var seg = segs[k];
+                    var xs = seg.Select(i => ApplyOffset(parsed[i].Polarizer!.Value)).ToArray();
+                    var ys = seg.Select(i => parsed[i].Signal).ToArray();
+
+                    string tag;
+                    if (field != null && LegendVariableSelector.SegmentMean(segJson[k], field) is double mv)
+                        tag = LegendVariableSelector.Format(mv);      // 变量值,如 50(K)
+                    else
+                        tag = parsed[seg[0]].Record.RowIndex;         // 退回 row index
+
+                    var c = new Curve { X = xs, Y = ys, Label = $"{cls}_{tag}" };
+                    curves.Add(c);
+                    result.Curves.Add(c);
+                }
+                return curves;
             }
-            if (coCurves.Count > 0)
-            {
-                var avg = AverageCurves(coCurves, "averaged_co");
-                if (avg != null) result.Curves.Add(avg);
-            }
+
+            var crossCurves = BuildClass(crossSegs, "cross");
+            var coCurves = BuildClass(coSegs, "co");
+
+            // 5. Averaged(不变)
+            if (crossCurves.Count > 0) { var a = AverageCurves(crossCurves, "averaged_cross"); if (a != null) result.Curves.Add(a); }
+            if (coCurves.Count > 0) { var a = AverageCurves(coCurves, "averaged_co"); if (a != null) result.Curves.Add(a); }
 
             System.Diagnostics.Debug.WriteLine($"PolarPlotProcessor: {result.Curves.Count} curves generated");
             foreach (var c in result.Curves)

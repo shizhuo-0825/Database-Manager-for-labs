@@ -129,6 +129,12 @@ namespace DXApplication2.Main.ViewModels
                 _lastSelectedRecords = msg.Records;
                 _lastSelectionSource = msg.Source;
             });
+            Messenger.Default.Register<OpenRecordsForCollectionMessage>(this, msg =>
+            {
+                var manager = ModuleManager.DefaultManager;
+                manager.InjectOrNavigate(Regions.Documents, AppModules.Records);
+                Messenger.Default.Send(new LoadRecordsForCollectionMessage { CollectionId = msg.CollectionId });
+            });
         }
 
         // ========== Command Handlers ==========
@@ -144,6 +150,7 @@ namespace DXApplication2.Main.ViewModels
             {
                 GroupId = msg.GroupId
             });
+
         }
         private void ExecuteContour()
         {
@@ -218,7 +225,7 @@ namespace DXApplication2.Main.ViewModels
             try
             {
                 await new ImportService().IncrementalImportAsync();
-                //MessageBox.Show("Update Complete");
+                Messenger.Default.Send(new RefreshCurrentModuleMessage { FolderPath = _currentFolder });
             }
             catch (Exception ex)
             {
@@ -431,6 +438,7 @@ namespace DXApplication2.Main.ViewModels
                 System.Windows.MessageBox.Show(ex.Message, "Process Error");
             }
             Messenger.Default.Send(new RefreshCurrentModuleMessage { FolderPath = _currentFolder });
+
         }
         private async void ExecutePolarPlot(bool withFill)
         {

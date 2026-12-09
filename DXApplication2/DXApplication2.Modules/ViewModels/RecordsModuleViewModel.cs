@@ -24,7 +24,7 @@ namespace DXApplication2.Modules.ViewModels
     public class RecordsModuleViewModel : ViewModelBase
     {
         public string Title => "Records";
-
+        private int? _currentCollectionId;
         private bool _isActive;
         public bool IsActive
         {
@@ -116,6 +116,8 @@ namespace DXApplication2.Modules.ViewModels
             {
                 if (CurrentGroup == null)
                     return "No group selected. Double-click a group in the Group tab to load records.";
+                if (CurrentGroup.Id < 0)
+                    return $"Records of {CurrentGroup.Material}";
                 return $"Records of {CurrentGroup.Material}, {CurrentGroup.ExperimentDate:yyyy-MM-dd}";
             }
         }
@@ -144,15 +146,18 @@ namespace DXApplication2.Modules.ViewModels
 
             Messenger.Default.Register<RefreshCurrentModuleMessage>(this, msg =>
             {
-                if (CurrentGroupId.HasValue)
-                {
-                    _ = LoadRecordsForGroupAsync(CurrentGroupId.Value);
-                }
+                if (_currentCollectionId.HasValue) _ = LoadRecordsForCollectionAsync(_currentCollectionId.Value);
+                else if (CurrentGroupId.HasValue) _ = LoadRecordsForGroupAsync(CurrentGroupId.Value);
+            });
+            Messenger.Default.Register<LoadRecordsForCollectionMessage>(this, msg =>
+            {
+                _ = LoadRecordsForCollectionAsync(msg.CollectionId);
             });
         }
 
         private async Task LoadRecordsForGroupAsync(int groupId)
         {
+            _currentCollectionId = null;
             try
             {
                 using var db = new AppDbContext();
@@ -165,7 +170,9 @@ namespace DXApplication2.Modules.ViewModels
 
                 if (group == null)
                 {
-                    MessageBox.Show($"Group #{groupId} not found.", "Error");
+                    // 静默:Group 已不存在,清掉任何残留数据并刷新列表
+                    await GroupMaintenance.HardDeleteGroupsAsync(new[] { groupId });
+                    Messenger.Default.Send(new RefreshCurrentModuleMessage());
                     return;
                 }
 
@@ -193,6 +200,47 @@ namespace DXApplication2.Modules.ViewModels
             catch (Exception ex)
             {
                 MessageBox.Show($"Failed to load records: {ex.Message}", "Error");
+            }
+        }
+        private async Task LoadRecordsForCollectionAsync(int collectionId)
+        {
+            try
+            {
+                var col = await CollectionService.GetAsync(collectionId);
+                if (col == null) return;
+                _currentCollectionId = collectionId;
+
+                using var db = new AppDbContext();
+                _allExpTypes = await db.ExperimentTypes.ToListAsync();
+                _allExpParams = await db.ExperimentParamss.Include(p => p.ExperimentType).ToListAsync();
+
+                // 合成虚拟 Group:类型 = 所有成员组类型的并集(决定显示哪些列)
+                var unionTypes = col.CollectionMember
+                    .Select(m => m.DataGroup).Where(g => g != null)
+                    .SelectMany(g => g.GroupExperimentTypes)
+                    .Where(get => get.ExperimentType != null)
+                    .GroupBy(get => get.ExperimentType.Id)
+                    .Select(grp => new GroupExperimentType { ExperimentType = grp.First().ExperimentType })
+                    .ToList();
+
+                CurrentGroupId = null;
+                CurrentGroup = new DataGroup
+                {
+                    Id = -1,
+                    Material = $"[Collection] {col.Name}",
+                    GroupExperimentTypes = unionTypes
+                };
+
+                var recs = await CollectionService.GetRecordsAsync(collectionId);
+                _originalRecords = recs.OrderBy(r => r.DataGroupId).ThenBy(r => r.RowIndex).ToList();
+
+                BuildDisplayRows();
+                SelectedDisplayRow = null;
+                InspectorItems = new ObservableCollection<InspectorItem>();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to load collection records: {ex.Message}", "Error");
             }
         }
         private void BuildDisplayRows()

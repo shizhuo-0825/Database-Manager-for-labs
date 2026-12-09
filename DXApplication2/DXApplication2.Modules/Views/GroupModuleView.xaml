@@ -5,6 +5,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:views="clr-namespace:DXApplication2.Modules.Views"
              xmlns:viewModels="clr-namespace:DXApplication2.Modules.ViewModels"
+             xmlns:dxb="http://schemas.devexpress.com/winfx/2008/xaml/bars"
              xmlns:dxmvvm="http://schemas.devexpress.com/winfx/2008/xaml/mvvm"
              xmlns:dxg="http://schemas.devexpress.com/winfx/2008/xaml/grid"
              xmlns:dxe="http://schemas.devexpress.com/winfx/2008/xaml/editors"
@@ -38,19 +39,25 @@
                  ShowBorder="False" Margin="0,0,4,0">
             <dxg:GridControl.View>
                 <dxg:TableView 
-                    ShowGroupPanel="True"
-                    AllowPerPixelScrolling="True"
-                    NavigationStyle="Cell"
-                    AllowEditing="True"
-                    AllowGrouping="True"
-                    MultiSelectMode="Row"
-                    >
+    ShowGroupPanel="True"
+    AllowPerPixelScrolling="True"
+    NavigationStyle="Cell"
+    AllowEditing="True"
+    AllowGrouping="True"
+    MultiSelectMode="Row">
+
                     <dxmvvm:Interaction.Behaviors>
                         <dxmvvm:EventToCommand 
-                EventName="RowDoubleClick"
-                Command="{Binding OpenRecordsCommand}"
-                CommandParameter="{Binding SelectedRow}"/>
+            EventName="RowDoubleClick"
+            Command="{Binding OpenRecordsCommand}"
+            CommandParameter="{Binding SelectedRow}"/>
                     </dxmvvm:Interaction.Behaviors>
+
+                    <dxg:TableView.RowCellMenuCustomizations>
+                        <dxb:BarButtonItem Content="Add to Collection"
+                           ItemClick="AddToCollectionClick"/>
+                    </dxg:TableView.RowCellMenuCustomizations>
+
                 </dxg:TableView>
             </dxg:GridControl.View>
             <dxg:GridControl.Columns>

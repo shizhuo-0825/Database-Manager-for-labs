@@ -150,6 +150,7 @@ namespace DXApplication2.Modules.ViewModels
 
         public DelegateCommand SaveCommand { get; }
         public DelegateCommand ReloadCommand { get; }
+        public DelegateCommand AddToCollectionCommand { get; }
         public DelegateCommand<DataGroupRowViewModel> OpenRecordsCommand { get; }
 
         public GroupModuleViewModel()
@@ -158,7 +159,7 @@ namespace DXApplication2.Modules.ViewModels
             SourceOptions = new ObservableCollection<string>();
             MethodOptions = new ObservableCollection<string>();
             PumpOptions = new ObservableCollection<string>();
-
+            AddToCollectionCommand = new DelegateCommand(async () => await AddToCollectionAsync());
             SaveCommand = new DelegateCommand(async () => await SaveAsync());
             ReloadCommand = new DelegateCommand(async () => await LoadAsync());
             OpenRecordsCommand = new DelegateCommand<DataGroupRowViewModel>(OpenRecords);
@@ -362,7 +363,15 @@ namespace DXApplication2.Modules.ViewModels
                 GroupId = row.Id
             });
         }
-
+        private async Task AddToCollectionAsync()
+        {
+            var ids = _selectedRows.Where(r => r.OriginalGroup != null)
+                .Select(r => r.OriginalGroup!.Id).Distinct().ToList();
+            if (ids.Count == 0) { MessageBox.Show("请先选中一个或多个 Group。", "Collection"); return; }
+            await CollectionService.CreateFromGroupsAsync(null, ids);
+            Messenger.Default.Send(new RefreshCollectionsMessage());
+            MessageBox.Show($"已把 {ids.Count} 个 Group 合成为一个 Collection。", "Collection");
+        }
         private static void AddNames(HashSet<string> set, string commaSeparated)
         {
             if (string.IsNullOrWhiteSpace(commaSeparated)) return;
