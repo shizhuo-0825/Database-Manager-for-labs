@@ -46,7 +46,8 @@ namespace DXApplication2.Common.IO
         public static async Task<VideoResult> GenerateAsync(
             List<DataRecord> records,
             IProgress<(int current, int total, string status)>? progress = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            int fps = Fps)
         {
             var result = new VideoResult();
 
@@ -124,7 +125,7 @@ namespace DXApplication2.Common.IO
                 await GenerateOneGifAsync(coRecords, backgroundMatrix, preprocConfig, group,
                     allExpTypes, allExpParams, path,
                     p => progress?.Report((frameCounter + p.current, totalFrames, $"[co] {p.status}")),
-                    ct);
+                    ct, fps);
                 frameCounter += coRecords.Count;
                 result.CoGifPath = path;
                 result.CoFrameCount = coRecords.Count;
@@ -137,7 +138,7 @@ namespace DXApplication2.Common.IO
                 await GenerateOneGifAsync(crossRecords, backgroundMatrix, preprocConfig, group,
                     allExpTypes, allExpParams, path,
                     p => progress?.Report((frameCounter + p.current, totalFrames, $"[cross] {p.status}")),
-                    ct);
+                    ct, fps);
                 result.CrossGifPath = path;
                 result.CrossFrameCount = crossRecords.Count;
             }
@@ -154,7 +155,7 @@ namespace DXApplication2.Common.IO
             List<ExperimentParams> allExpParams,
             string outputPath,
             Action<(int current, int total, string status)>? progressReport,
-            CancellationToken ct)
+            CancellationToken ct, int fps)
         {
             if (records.Count == 0) return;
 
@@ -184,7 +185,7 @@ namespace DXApplication2.Common.IO
 
             // 第二次遍历:渲染帧 → 组装 GIF
             using var gif = new Image<Rgba32>(FrameRenderer.OutputSize, FrameRenderer.OutputSize);
-            int frameDelayCs = 100 / Fps;   // 1/100 秒
+            int frameDelayCs = 100 / Math.Max(1, fps);   // 1/100 秒
 
             for (int i = 0; i < records.Count; i++)
             {
@@ -214,7 +215,39 @@ namespace DXApplication2.Common.IO
 
             await gif.SaveAsGifAsync(outputPath, new GifEncoder(), ct);
         }
+        public static async Task<string?> GenerateSingleAsync(
+            List<DataRecord> records, string label = "custom", int fps = Fps,
+            IProgress<(int current, int total, string status)>? progress = null,
+            CancellationToken ct = default)
+        {
+            var withImg = records.Where(r => !string.IsNullOrEmpty(r.ImageFilePath)).ToList();
+            if (withImg.Count == 0) return null;
 
+            var bgConfig = BackgroundStore.Load();
+            var preproc = PreprocessingConfigStore.Load();
+            double[,]? backgroundMatrix = null;
+            if (bgConfig.Image != null && File.Exists(bgConfig.Image.ImageFilePath))
+                backgroundMatrix = PreprocessingService.Apply(
+                    await AscMatrixReader.ReadAsync(bgConfig.Image.ImageFilePath), preproc);
+
+            var outputDir = Path.Combine(Path.GetDirectoryName(withImg[0].ImageFilePath)!, "output");
+            Directory.CreateDirectory(outputDir);
+
+            using var db = new AppDbContext();
+            var group = await db.DataGroups
+                .Include(g => g.GroupExperimentTypes).ThenInclude(get => get.ExperimentType)
+                .FirstOrDefaultAsync(g => g.Id == withImg[0].DataGroupId, ct);
+            var nameSafe = SafeFileName(group?.Material ?? "group");
+            var dateStr = group?.ExperimentDate.ToString("yyyyMMdd") ?? "unknown";
+            var allTypes = await db.ExperimentTypes.AsNoTracking().ToListAsync(ct);
+            var allParams = await db.ExperimentParamss.AsNoTracking().Include(p => p.ExperimentType).ToListAsync(ct);
+
+            var path = Path.Combine(outputDir, $"{nameSafe}_{dateStr}_{SafeFileName(label)}.gif");
+            var list = withImg.Select(r => (Rec: r, Polarizer: 0.0)).ToList();   // 单 gif 不分 co/cross,Polarizer 不用
+            await GenerateOneGifAsync(list, backgroundMatrix, preproc, group!, allTypes, allParams, path,
+                p => progress?.Report(p), ct, fps);
+            return path;
+        }
         private static async Task<double[,]> ProcessMatrixAsync(DataRecord rec,
             double[,]? backgroundMatrix, PreprocessingConfig preprocConfig)
         {

@@ -119,6 +119,7 @@ namespace DXApplication2.Main.ViewModels
             PolarHeatmapCommand = new DelegateCommand(ExecutePolarHeatmap);
             ContourCommand = new DelegateCommand(ExecuteContour);
             PolarContourCommand = new DelegateCommand(ExecutePolarContour);
+
             OpenAgentCommand = new DelegateCommand(() =>
             {
                 if (_agentWindow == null || !_agentWindow.IsVisible)
@@ -179,6 +180,7 @@ namespace DXApplication2.Main.ViewModels
                 Messenger.Default.Send(new RequestContourMessage { Records = effective });
             }, System.Windows.Threading.DispatcherPriority.Background);
         }
+
         private void ExecutePolarContour()
         {
             var manager = ModuleManager.DefaultManager;
