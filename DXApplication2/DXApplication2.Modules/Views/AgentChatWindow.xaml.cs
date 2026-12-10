@@ -1,12 +1,14 @@
-﻿using System;
+﻿using DXApplication2.Common.Agent;
+using Microsoft.Web.WebView2.Core;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using DXApplication2.Common.Agent;
 
 namespace DXApplication2.Modules.Views
 {
@@ -81,7 +83,23 @@ function addImageLast(b64){var r=document.querySelectorAll('.row.assistant .bubb
 
         private async Task InitAsync()
         {
-            await Web.EnsureCoreWebView2Async();
+            try
+            {
+                var udf = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SHGManager", "webview2");
+                Directory.CreateDirectory(udf);
+
+                var env = await CoreWebView2Environment.CreateAsync(null, udf, null);  // ← 新增
+                await Web.EnsureCoreWebView2Async(env);                                // ← 原来是无参,改成传 env
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("WebView2 Failed to initialized\n" + ex, "Agent");
+                RefreshSessions();   // WebView 挂了也让 session 列表能用
+                return;
+            }
+
             Web.NavigationCompleted += async (_, __) =>
             {
                 _webReady = true;
@@ -89,6 +107,7 @@ function addImageLast(b64){var r=document.querySelectorAll('.row.assistant .bubb
             };
             Web.NavigateToString(Shell);
             RefreshSessions();
+        
         }
 
         private Task Js(string call)
@@ -104,7 +123,26 @@ function addImageLast(b64){var r=document.querySelectorAll('.row.assistant .bubb
             if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
             { e.Handled = true; await SendAsync(); }
         }
+        private async System.Threading.Tasks.Task InitWebViewAsync()
+        {
+            try
+            {
+                var udf = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SHGManager", "webview2");
+                Directory.CreateDirectory(udf);
 
+                var env = await CoreWebView2Environment.CreateAsync(
+                    browserExecutableFolder: null, userDataFolder: udf, options: null);
+                await Web.EnsureCoreWebView2Async(env);      // 注意:把 env 传进去
+
+                Web.NavigateToString(Shell);                 // Shell 是你现有的那个 HTML 常量
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("WebView2 初始化失败:\n" + ex, "Agent");
+            }
+        }
         private async Task SendAsync()
         {
             var q = Input.Text.Trim();
