@@ -1,109 +1,134 @@
-# Database-manager-software-for-labortary
-该项目致力于创建一个实验室用数据库管理软件。目前集中于SHG相关数据检索与基本处理，后期有拓展的打算。
+# Database Manager for Labs
 
-## 准备数据库
-在数据采集时，需要将`database.csv`文件放在一组原始数据的相同文件夹下，并在其中添加原始数据所对应的实验参数。原始数据文件所在文件夹需要形如`[YYYYMMDD]_[Material]\\[MeasurementMethodsSplittedByUnderlines]\\`实验方法[MeasurementMethodsSplittedByUnderlines]可以任意添加，也可以任意添加子文件夹，各实验方法只需添加下划线作为分隔符。**但是顺序不能混乱，日期与材料必须在方法之前**。若实验数据为.asc文件，则`database.csv`文件需要按照以下方式存储。
+A Windows desktop application for organizing, processing, visualizing, and exploring scientific measurement data, with an integrated tool-calling AI assistant and experimental-data monitoring capabilities.
 
-`[TimeStamp1].asc`
+**Current focus:** second-harmonic generation (SHG) measurements and related camera-based workflows. The project is designed around extensible data models and processing modules rather than a single measurement format.
 
-`[TimeStamp2].asc`
+> **Project status:** Active laboratory development. The source code is available for inspection and further development; some functions depend on laboratory-specific data conventions and local configuration. This README describes features present in the source, not a guarantee that every workflow has been independently validated.
 
-...
+## Features
 
-`[TimeStamp100].asc`
+| Area | Capabilities |
+| --- | --- |
+| Data organization | SQLite-backed groups, time-ordered records, experiment parameters, experiment-type tags, collections, and import/update workflows |
+| Data processing | Source-specific raw-processing dispatch, SHG image processing, PSHG-related workflows, ROI selection, background handling, and processed-result management |
+| Visualization | Line, scatter, polar, heatmap, contour, and polar-contour plotting modules using reusable rendering components |
+| AI assistant | Multi-step LLM tool calling for group discovery, database queries, experiment-series profiling, analysis, plotting, raw-frame diagnostics, GIF generation, and monitor controls |
+| Frame diagnostics | `.asc` camera-frame statistics, spatial binning, anomaly candidates, saturation indicators, and ROI signal estimates |
+| Monitoring | Folder polling for new `.asc` frames, signal-drop and inactivity checks, optional AI-assisted alert assessment, email and WeCom notification channels |
+| Desktop experience | WPF application with modular views, session history, Markdown/LaTeX chat rendering, and saved chat images |
 
-`database.csv`
+## Screenshots
 
-随后，该软件可以自动识别实验日期、材料和方法字段。
+The original project screenshot and additional UI notes are retained in [the previous README](docs/README_legacy.md). More screenshots and a demonstration video would be welcome.
 
-## 基本原理
-该软件会创建9个SQLite数据库以存储数据及数据之间的关系，其中有7个比较完善正在使用。
+![Application screenshot](https://github.com/user-attachments/assets/5fced66a-2d57-4800-83eb-fa0d62715d57)
 
-### DataRecord
+## Architecture
 
-（自动生成）独立地记录每一个data的信息。已使用的私有属性为：
+```text
+DXApplication2.Main       WPF application, navigation, import and startup
+        |
+DXApplication2.Modules    Data, records, plotting, preview, collection and Agent UI
+        |
+DXApplication2.Common
+  |-- Models / Data       EF Core / SQLite entities and relationships
+  |-- Processing          Measurement-specific processing and dispatch
+  |-- Plotting            Reusable plot renderers and configuration
+  |-- Roi / Background    ROI selection, background and preprocessing
+  |-- IO                  Raw frame readers
+  `-- Agent               Tool-calling loop, domain profiling, image tools,
+                          monitoring, notifications and session storage
 
-1. Id。该Record的主键；
-2. DataGroupId。该Record所在Group；
-3. RecordName。该Record对应真实原始数据文件的名称（不包括后缀）；
-4. RowIndex。该Record所在`database.csv`文件中的行序号；
-5. ImageFilePath。该Record对应真实原始数据文件所在路径；
-6. ResultQuantity。该Record由软件或本身自带的点数据内容；
-7. ResultPath。该Record处理后的高维结果文件所在路径；
-8. ExptParams。该Record对应数据参数，以json数据形式记录。
+DXApplication2.Tests      NUnit test project (not included in the main solution)
+WpfApp3                   Earlier/secondary WPF project retained in the repository
+```
 
-具有链接到DataGroup和AnalysisParams的公共属性。
+### Agent workflow
 
-### DataGroup
+The LLM receives structured tool descriptions and can call tools across multiple iterations. Tool outputs are returned to the model for further reasoning. Domain-specific tools are preferred for common laboratory operations; read-only SQL provides a fallback for more general questions.
 
-（自动生成）记录每一个数据采集后直接出现的自然组，分类依据`database.csv`文件所在文件夹。已使用的私有属性为：
+Representative tool groups in `DXApplication2.Common/Agent/AgentTools.cs`:
 
-1. Id。该Group的主键；
-2. Material。该Group对应的材料名称；
-3. ExperimentDate。该Group的时间；
-4. CsvPath。该Group对应的`database.csv`的路径；
-5. CsvHash。该Group对应的`database.csv`内容的Hash编码以记录最新更改时间；
-6. Notes。该Group对应的人工标签；
+- **Data access:** `find_groups`, `get_group_profile`, `get_series`, `run_sql`.
+- **Plots and exports:** `plot_series`, `make_gif`.
+- **Raw frames:** `load_frame`, `frame_stats`, `frame_binning`, `frame_anomaly`, `roi_signal`.
+- **Monitoring:** `start_monitor`, `monitor_status`, `stop_monitor`.
 
-具有链接到GroupExperimentType的公共属性。
+The assistant can inspect data and suggest interpretations, but numerical results and scientific claims should be checked against source records. AI-assisted alert assessment is not a substitute for independent instrument interlocks or safety monitoring.
 
-### AnalysisParams
+## Requirements and building
 
-（自动生成）记录每一个Record的处理参数。已使用的私有属性为：
+- Windows and **Visual Studio 2022** with the **.NET desktop development** workload.
+- **.NET 8** Windows desktop targeting support.
+- Access to the required **DevExpress WPF 24.1.5** packages and a valid license where applicable. DevExpress is a third-party commercial dependency; source availability does not grant its license.
+- NuGet package restore for EF Core SQLite, ScottPlot, OpenCvSharp, ImageSharp, WebView2, MathNet.Numerics, and other dependencies declared in the project files.
 
-1. Id。该处理参数的主键；
-2. HashParamsPath。该处理参数的Hash方式存储的位置；
-3. DataRecordId。被处理Record的Id。
+Open `WpfApp3.sln` in Visual Studio and restore packages, then build/run `DXApplication2.Main`. Despite its name, the solution currently contains the `DXApplication2.Main`, `DXApplication2.Common`, and `DXApplication2.Modules` projects. The test project is present separately.
 
-具有链接到DataRecord的公共属性。
+**Build verification:** The repository was inspected statically; a clean Windows build has not been verified as part of this documentation update. If package restore fails, check DevExpress package-feed access and licensing first.
 
-### GroupExperimentType
+## Preparing measurement data
 
-（自动生成）记录Group和实验类型之间的关系表。使DataGroup和ExperimentType之间可以多对多。已使用的私有属性为：
+The importer uses laboratory-specific folder and CSV conventions. A typical layout is:
 
-1. Id。该类型的主键；
-2. DataGroupId。该Group的对应Id；
-3. ExperimentTypeId。该Group对应的实验类型Id。
+```text
+[YYYYMMDD]_[Material]/
+  [MeasurementMethodsSeparatedByUnderscores]/
+    [TimeStamp1].asc
+    [TimeStamp2].asc
+    ...
+    database.csv
+```
 
-具有链接到DataGroup和ExperimentType的公共属性。
+The date/material folder must precede the measurement-method folder. Method tags are separated with underscores; additional subfolders may be used according to the importer conventions. `database.csv` associates the measurement records with their experimental parameters. The software derives groups, records, dates, materials, and experiment tags from these inputs.
 
+**Before importing your own data:** inspect the importer in `DXApplication2.Main/Services/ImportServices.cs` and the [original detailed data-model notes](docs/README_legacy.md). Naming and CSV conventions may require adaptation to a different laboratory.
 
-### DataFolder
+## Data model
 
-（自动生成）用户主动打开的某个文件夹。Group和Record将在该文件夹内检索。已使用的私有属性为：
+The application uses SQLite with Entity Framework Core. Core entities include:
 
-1. Id。该文件夹的主键；
-2. FolderPath。该文件夹的路径；
-3. ImportedAt。该文件夹的导入时间。
+| Entity | Purpose |
+| --- | --- |
+| `DataGroup` | A measurement group associated with a source CSV and metadata |
+| `DataRecord` | An individual time-ordered record with raw-file reference, experimental parameters, and optional processed result |
+| `ExperimentParams` | Field catalog, display names, units, and experiment-type association |
+| `ExperimentType` / `GroupExperimentType` | Experiment categories and group-to-type relationships |
+| `AnalysisParams` | Processing metadata associated with records |
+| `Collection` / `CollectionMember` | User-defined group collections |
+| `DataFolder` | Imported or selected data locations |
 
-### ExperimentParams
+Per-record experimental parameters are stored as JSON, allowing variable parameter sets across experiments. See the model classes in `DXApplication2.Common/Models/` for authoritative fields and relationships.
 
-（半自动生成）用户已导入某些数据后自动记录的实验参数表。已使用的私有属性为：
+## AI configuration and monitoring
 
-1. Id。该实验参数的主键；
-2. FieldName。该实验参数在`database.csv`中的显示名称；
-3. DisplayName。该实验参数在绘图或展示时的名称；
-4. Unit。该实验参数的单位；
-5. DataType。该实验参数的数据存储类型；
-6. ExperimentTypeId。该实验参数对应实验类型的Id。
+The AI integration is configured locally. In the current implementation, the default API settings target a DeepSeek-compatible Anthropic-style messages endpoint, and the model/endpoint can be changed in the application settings. The monitoring configuration includes polling interval, inactivity threshold, baseline length, signal-drop ratio, consecutive-low threshold, and optional email/WeCom notification settings.
 
-具有链接到ExperimentType的公共属性
+**Security notice:** The current settings implementations write API credentials and monitoring notification secrets to local JSON files. Do not commit those files or real secrets. For shared deployments, replace plaintext secret storage with an OS-protected credential store, review SQL/data-access permissions, and restrict any automated tool permissions before use. Monitoring depends on the desktop application remaining open.
 
-### ExperimentType
+## Testing and limitations
 
-（手动生成）实验类型表。已使用的私有属性为：
+An NUnit test project exists under `DXApplication2/DXApplication2.Tests`, but its presence does not establish comprehensive automated coverage. Known areas to validate before wider deployment include:
 
-1. Id。该实验方法的主键；
-2. Name。该实验方法在文件路径中的名称；
-3. DisplayName。该实验方法在显示时的名称；
+- Import/reimport behavior and consistency of hidden/deleted records.
+- Data-processing reproducibility and correctness of ROI/background choices.
+- Agent tool selection, database query accuracy, and response grounding.
+- Monitoring false positives/negatives, rolling-baseline behavior, file-write completion, and notification delivery.
+- Secure handling of API keys, notification credentials, and model-rendered HTML.
 
-具有链接到GroupExperimentType的公共属性。
+See [GitHub Issues](https://github.com/shizhuo-0825/Database-Manager-for-labs/issues) for the public maintenance record. Report bugs with reproduction steps, relevant software version, and **sanitized** example data (never private laboratory datasets or secrets).
 
-## 使用方法
+## Contributing
 
-**用户界面**
+Contributions, bug reports, documentation improvements, and reproducible test cases are welcome through GitHub Issues and pull requests. For significant changes, open an issue first to discuss compatibility with existing laboratory data formats and processing workflows.
 
-基本界面如下：
-<img width="1683" height="999" alt="image" src="https://github.com/user-attachments/assets/5fced66a-2d57-4800-83eb-fa0d62715d57" />
+## Licensing
 
-其中，上边栏的`Data`, `Process`, `Configs`为有效栏。`Data`栏主要为
+**No top-level LICENSE file was found in the provided repository snapshot.** Publicly accessible source code is not automatically an open-source license grant. The maintainer should add an explicit project license after reviewing third-party dependencies and redistribution constraints, especially DevExpress.
+
+## Documentation
+
+- [Original README and database notes](docs/README_legacy.md)
+- [Issues and maintenance history](https://github.com/shizhuo-0825/Database-Manager-for-labs/issues)
+- [Source repository](https://github.com/shizhuo-0825/Database-Manager-for-labs)
