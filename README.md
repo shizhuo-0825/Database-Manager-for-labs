@@ -20,7 +20,7 @@ A Windows desktop application for organizing, processing, visualizing, and explo
 
 ## Screenshots
 
-The original project screenshot and additional UI notes are retained in [the previous README](docs/README_legacy.md). More screenshots and a demonstration video would be welcome.
+Main UI:
 
 ![Application screenshot](https://github.com/user-attachments/assets/5fced66a-2d57-4800-83eb-fa0d62715d57)
 
