@@ -222,6 +222,8 @@ namespace DXApplication2.Common.Agent
           ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["folder"]=new JsonObject{["type"]="string"},["group_id"]=new JsonObject{["type"]="integer"},["record_id"]=new JsonObject{["type"]="integer"}},["required"]=new JsonArray{}}},
         new JsonObject{["name"]="stop_monitor",["description"]="停止数据监控。",["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{},["required"]=new JsonArray{}}},
         new JsonObject{["name"]="monitor_status",["description"]="查看监控当前状态。",["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{},["required"]=new JsonArray{}}},
+        new JsonObject { ["type"] = "deepseek_web_search", ["name"] = "deepseek_web_search" },
+        new JsonObject { ["type"] = "deepseek_read_url",   ["name"] = "deepseek_read_url" },
         new JsonObject
         {
             ["name"] = "plot_series",
