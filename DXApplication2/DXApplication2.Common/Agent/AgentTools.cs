@@ -16,9 +16,28 @@ namespace DXApplication2.Common.Agent
         public string Model { get; set; } = "deepseek-flash";
         public int MaxTokens { get; set; } = 4096;
         public string BaseUrl { get; set; } = "https://api.deepseek.com/anthropic/v1/messages";
-        public int MaxIterations { get; set; } = 12;
+        public int MaxIterations { get; set; } = 24;
+        public int DepthPreset { get; set; } = 2;      // ← 新增,0极速…4极深
+        public bool Thinking { get; set; } = false;  // ← 新增,由档位算出
     }
-
+    public static class DepthPresets
+    {
+        public static readonly string[] Names = { "极速", "快速", "均衡", "深度", "极深" };
+        public static (bool thinking, int iterations, int maxTokens) Get(int p) => p switch
+        {
+            0 => (false, 6, 2048),
+            1 => (false, 10, 3072),
+            2 => (false, 16, 4096),
+            3 => (true, 24, 6144),
+            4 => (true, 40, 8192),
+            _ => (false, 16, 4096),
+        };
+        public static void Apply(AgentConfig cfg)
+        {
+            var (t, it, tok) = Get(cfg.DepthPreset);
+            cfg.Thinking = t; cfg.MaxIterations = it; cfg.MaxTokens = tok;
+        }
+    }
     public static class AgentTools
     {
         private static readonly JsonSerializerOptions J = new() { WriteIndented = false };
@@ -74,12 +93,14 @@ namespace DXApplication2.Common.Agent
                 return JsonSerializer.Serialize(new { error = ex.Message });
             }
         }
+
         public static async Task<string> FindGroupsAsync(string query, int max = 30)
         {
             var tokens = (query ?? "").Split(new[] { ' ', '_', ',' }, StringSplitOptions.RemoveEmptyEntries);
             using var ctx = new DXApplication2.Common.Data.AppDbContext();
 
             var q = ctx.DataGroups.Where(g => !g.IsDeleted);
+
             foreach (var tk in tokens)
             {
                 var t = tk;   // 每个 token 都要命中 Material
@@ -99,7 +120,8 @@ namespace DXApplication2.Common.Agent
     {
         private static readonly HttpClient Http = new();
         private readonly AgentConfig _cfg;
-        public ShgAgent(AgentConfig cfg) { _cfg = cfg; }
+        public ShgAgent(AgentConfig cfg) { _cfg = cfg; DepthPresets.Apply(_cfg); }
+        public void SetDepth(int preset) { _cfg.DepthPreset = preset; DepthPresets.Apply(_cfg); }  // 滑块实时改用
         public JsonArray History => _messages;
         private Action<string>? _onImage;
         public void LoadHistory(JsonArray msgs)
@@ -274,6 +296,7 @@ namespace DXApplication2.Common.Agent
                     ["tools"] = ToolsSchema(),
                     ["messages"] = _messages.DeepClone()
                 };
+                if (_cfg.Thinking) body["thinking"] = new JsonObject { ["type"] = "enabled" };   // ← 新增
 
                 using var req = new HttpRequestMessage(HttpMethod.Post, _cfg.BaseUrl);
                 req.Headers.Add("x-api-key", apiKey);

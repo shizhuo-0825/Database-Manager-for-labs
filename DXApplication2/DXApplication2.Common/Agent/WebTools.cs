@@ -31,14 +31,15 @@ namespace DXApplication2.Common.Agent
                     ["messages"] = new JsonArray { new JsonObject { ["role"] = "user", ["content"] = query } }
                 };
 
-                using var req = new HttpRequestMessage(HttpMethod.Post, cfg.BaseUrl.TrimEnd('/') + "/v1/messages");
+                using var req = new HttpRequestMessage(HttpMethod.Post, cfg.BaseUrl);  // BaseUrl 本身就是完整 /v1/messages 端点,别再拼
                 req.Headers.Add("x-api-key", cfg.ApiKey.Trim());
                 req.Headers.Add("anthropic-version", "2023-06-01");
                 req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
 
                 var resp = await _http.SendAsync(req);
                 var raw = await resp.Content.ReadAsStringAsync();
-                if (!resp.IsSuccessStatusCode) return $"web search 失败 HTTP {(int)resp.StatusCode}: {raw}";
+                if (!resp.IsSuccessStatusCode)
+                    return $"web search 失败 HTTP {(int)resp.StatusCode} @ {cfg.BaseUrl}: {raw}";   // ← 把实际 URL 打出来
 
                 var content = JsonNode.Parse(raw)?["content"] as JsonArray;
                 if (content == null) return "web search 无返回内容。";

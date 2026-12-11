@@ -27,4 +27,12 @@
     </Compile>
   </ItemGroup>
 
+  <ItemGroup>
+    <Resource Include="Images\depth3.png" />
+    <Resource Include="Images\depth4.png" />
+    <Resource Include="Images\depth1.png" />
+    <Resource Include="Images\depth0.png" />
+    <Resource Include="Images\depth2.png" />
+  </ItemGroup>
+
 </Project>
