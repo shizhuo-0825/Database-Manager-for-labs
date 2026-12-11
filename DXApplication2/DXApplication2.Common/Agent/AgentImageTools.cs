@@ -1,11 +1,14 @@
 ﻿using DXApplication2.Common.Data;
 using DXApplication2.Common.IO;
 using DXApplication2.Common.Models;
+using DXApplication2.Common.Processing;
 using DXApplication2.Common.Roi;
 using Microsoft.EntityFrameworkCore;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
@@ -62,7 +65,64 @@ namespace DXApplication2.Common.Agent
                 ["note"] = "原始计数(未预处理)。fingerprint 每格=块均值,行从上到下。"
             }.ToJsonString();
         }
+        public static async Task<string> ProcessRecordsAsync(int[] recordIds, bool reprocess)
+        {
+            using var db = new AppDbContext();
+            var recs = await db.Set<DataRecord>()
+                .Where(r => recordIds.Contains(r.Id) && !r.IsDeleted).ToListAsync();
+            if (recs.Count == 0)
+                return JsonSerializer.Serialize(new { error = "no records" });
 
+            var groupIds = recs.Select(r => r.DataGroupId).Distinct().ToList();
+            bool isPshg = await db.DataGroups.Where(g => groupIds.Contains(g.Id))
+                .SelectMany(g => g.GroupExperimentTypes)
+                .AnyAsync(get => get.ExperimentType != null &&
+                                 get.ExperimentType.Category == "Source" &&
+                                 get.ExperimentType.Name == "PSHG");
+
+            if (isPshg)   // 和 ribbon 一致:PSHG 必须有 PSHG + Background ROI
+            {
+                var pshg = RoiStore.ListTimestamps(RoiTags.PSHG);
+                var bg = RoiStore.ListTimestamps(RoiTags.Background);
+                if (pshg.Count == 0 || bg.Count == 0)
+                {
+                    var miss = new List<string>();
+                    if (pshg.Count == 0) miss.Add("PSHG");
+                    if (bg.Count == 0) miss.Add("Background");
+                    return JsonSerializer.Serialize(new
+                    {
+                        error = $"cannot process PSHG: missing ROI {string.Join(" and ", miss)}. " +
+                                "让用户在 Preview → Select ROI 画,或用 list_rois 选一个已有的。"
+                    });
+                }
+            }
+
+            var noop = new Progress<(int current, int total, string status)>(_ => { });
+            var ct = System.Threading.CancellationToken.None;
+
+            int processed, skipped; bool cancelled; List<string> errors;
+            if (isPshg)
+            {
+                var r = await PshgRawService.ProcessAsync(recs, !reprocess, noop, ct);
+                processed = r.ProcessedCount; skipped = r.SkippedCount; cancelled = r.WasCancelled; errors = r.Errors;
+            }
+            else
+            {
+                var r = await RawProcessingDispatcher.ProcessAsync(recs, !reprocess, noop, ct);
+                processed = r.ProcessedCount; skipped = r.SkippedCount; cancelled = r.WasCancelled; errors = r.Errors;
+            }
+
+            AgentHooks.RefreshUi?.Invoke();
+            return JsonSerializer.Serialize(new
+            {
+                ok = true,
+                pipeline = isPshg ? "PSHG" : "default",
+                processed,
+                skipped,
+                cancelled,
+                errors = errors.Take(5)
+            });
+        }
         public static async Task<string> FrameStatsAsync(int recordId, int? r0, int? r1, int? c0, int? c1)
         {
             var (m, _, err) = await LoadMatrixAsync(recordId); if (m == null) return Err(err);
@@ -143,6 +203,22 @@ namespace DXApplication2.Common.Agent
                 ["signal"] = Math.Round(r.Signal, 1),
                 ["snr"] = Math.Round(r.Snr, 2)
             }.ToJsonString();
+        }
+        public static async Task<string> ShowPlotAsync(string kind, int[] recordIds)
+        {
+            if (AgentHooks.ShowPlot == null) return "{\"error\":\"plot UI not available\"}";
+            using var db = new AppDbContext();
+            var recs = await db.Set<DataRecord>()
+                .Where(r => recordIds.Contains(r.Id) && !r.IsDeleted && !r.IsHidden).ToListAsync();
+            if (recs.Count == 0) return "{\"error\":\"no records\"}";
+            AgentHooks.ShowPlot(kind, recs);
+            return JsonSerializer.Serialize(new
+            {
+                ok = true,
+                kind,
+                n = recs.Count,
+                note = $"Opened {kind} plot of {recs.Count} records in the plot panel."
+            });
         }
         public static async Task<string> MakeGifAsync(int? groupId, int[]? recordIds, int fps)
         {

@@ -134,6 +134,30 @@ namespace DXApplication2.Main.ViewModels
                     return "update failed: " + ex.Message;
                 }
             };
+            AgentHooks.ShowPlot = (kind, records) =>
+            {
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    var manager = ModuleManager.DefaultManager;
+                    manager.InjectOrNavigate(Regions.Documents, AppModules.PlotModule);
+                    System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                    {
+                        switch (kind)
+                        {
+                            case "line": Messenger.Default.Send(new RequestLinePlotMessage { Records = records }); break;
+                            case "scatter": Messenger.Default.Send(new RequestScatterPlotMessage { Records = records }); break;
+                            case "heatmap": Messenger.Default.Send(new RequestHeatmapMessage { Records = records }); break;
+                            case "contour": Messenger.Default.Send(new RequestContourMessage { Records = records }); break;
+                            case "polar": Messenger.Default.Send(new RequestPolarPlotMessage { Records = records, WithFill = false }); break;
+                            case "polar_filled": Messenger.Default.Send(new RequestPolarPlotMessage { Records = records, WithFill = true }); break;
+                            case "polar_heatmap": Messenger.Default.Send(new RequestPolarHeatmapMessage { Records = records }); break;
+                            case "polar_contour": Messenger.Default.Send(new RequestPolarContourMessage { Records = records }); break;
+                        }
+                    }, System.Windows.Threading.DispatcherPriority.Background);
+                });
+            };
+            AgentHooks.RefreshUi = () => Application.Current.Dispatcher.Invoke(() =>
+                Messenger.Default.Send(new RefreshCurrentModuleMessage { FolderPath = _currentFolder }));
             OpenAgentCommand = new DelegateCommand(() =>
             {
                 if (_agentWindow == null || !_agentWindow.IsVisible)
