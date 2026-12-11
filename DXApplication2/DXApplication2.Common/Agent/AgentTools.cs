@@ -265,9 +265,16 @@ namespace DXApplication2.Common.Agent
             ["group_id"]=new JsonObject{["type"]="integer"},
             ["record_ids"]=new JsonObject{["type"]="array",["items"]=new JsonObject{["type"]="integer"}},
             ["fps"]=new JsonObject{["type"]="integer"}},["required"]=new JsonArray{}}},
-        new JsonObject{["name"]="start_monitor",["description"]="开始盯一个数据文件夹:新 .asc 信号骤降报警,长时间无新数据报'已停止'。给 folder,或 group_id/record_id(自动取其图像所在文件夹)。",
-          ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["folder"]=new JsonObject{["type"]="string"},["group_id"]=new JsonObject{["type"]="integer"},["record_id"]=new JsonObject{["type"]="integer"}},["required"]=new JsonArray{}}},
-        new JsonObject{["name"]="stop_monitor",["description"]="停止数据监控。",["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{},["required"]=new JsonArray{}}},
+        new JsonObject{["name"]="start_monitor",
+            ["description"]="开始盯一个数据文件夹:新 .asc 信号骤降报警,长时间无新数据报'已停止'。给 folder,或 group_id/record_id(自动取其图像所在文件夹)。可选 roi_tag/roi_timestamp 指定用哪个 ROI 算信号(不给=monitor_config 里的,再不给=active/最新);先用 list_rois 看有哪些。",
+            ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{
+                ["folder"]=new JsonObject{["type"]="string"},
+                ["group_id"]=new JsonObject{["type"]="integer"},
+                ["record_id"]=new JsonObject{["type"]="integer"},
+                ["roi_tag"]=new JsonObject{["type"]="string"},
+                ["roi_timestamp"]=new JsonObject{["type"]="string"}},
+                ["required"]=new JsonArray{}}},
+                new JsonObject{["name"]="stop_monitor",["description"]="停止数据监控。",["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{},["required"]=new JsonArray{}}},
         new JsonObject{["name"]="monitor_status",["description"]="查看监控当前状态。",["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{},["required"]=new JsonArray{}}},
         new JsonObject {
             ["name"] = "web_lookup",
@@ -490,7 +497,10 @@ namespace DXApplication2.Common.Agent
                             var r = await AgentImageTools.MakeGifAsync((int?)input["group_id"], ids, (int?)input["fps"] ?? 10);
                             return r;
                         }
-                    case "start_monitor": return await AgentImageTools.StartMonitorAsync((string?)input["folder"], (int?)input["group_id"], (int?)input["record_id"]);
+                    case "start_monitor":
+                        return await AgentImageTools.StartMonitorAsync(
+                            (string?)input["folder"], (int?)input["group_id"], (int?)input["record_id"],
+                            (string?)input["roi_tag"], (string?)input["roi_timestamp"]);
                     case "stop_monitor": return AgentImageTools.StopMonitor();
                     case "monitor_status": return AgentImageTools.MonitorStatus();
                     case "find_groups":

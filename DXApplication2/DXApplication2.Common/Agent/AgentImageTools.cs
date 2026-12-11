@@ -250,7 +250,8 @@ namespace DXApplication2.Common.Agent
             }
             return Err("give group_id or record_ids");
         }
-        public static async Task<string> StartMonitorAsync(string? folder, int? groupId, int? recordId)
+        public static async Task<string> StartMonitorAsync(string? folder, int? groupId, int? recordId,
+                                                   string? roiTag, string? roiTimestamp)
         {
             string? dir = folder;
             if (string.IsNullOrEmpty(dir))
@@ -265,11 +266,17 @@ namespace DXApplication2.Common.Agent
             }
             if (string.IsNullOrEmpty(dir)) return Err("no folder (give folder, or group_id/record_id that has an image)");
 
-            var result = DataMonitor.Start(dir!);
+            var result = DataMonitor.Start(dir!, roiTag, roiTimestamp);   // ← 传 ROI
             var cfg = MonitorConfigStore.Load();
             bool hasMail = !string.IsNullOrWhiteSpace(cfg.SmtpHost) && !string.IsNullOrWhiteSpace(cfg.MailTo);
             bool hasWecom = !string.IsNullOrWhiteSpace(cfg.WeComWebhookUrl);
-            var roiTs = ActiveRoiState.Get(RoiTags.SHGImage) ?? RoiStore.ListTimestamps(RoiTags.SHGImage).FirstOrDefault();
+
+            // 和 DataMonitor.Start/Metric 同样的解析:参数 > config > active/最新
+            string tag = !string.IsNullOrEmpty(roiTag) ? roiTag!
+                       : (string.IsNullOrEmpty(cfg.RoiTag) ? RoiTags.SHGImage : cfg.RoiTag);
+            string? ts = !string.IsNullOrEmpty(roiTimestamp) ? roiTimestamp
+                       : (!string.IsNullOrEmpty(cfg.RoiTimestamp) ? cfg.RoiTimestamp
+                          : (ActiveRoiState.Get(tag) ?? RoiStore.ListTimestamps(tag).FirstOrDefault()));
 
             return new JsonObject
             {
@@ -278,8 +285,8 @@ namespace DXApplication2.Common.Agent
                 ["channels"] = (hasMail || hasWecom)
                     ? string.Join("+", new[] { hasWecom ? "wecom" : null, hasMail ? "email" : null }.Where(x => x != null))
                     : "NONE — no alert channel configured, edit monitor_config.json first",
-                ["roi"] = roiTs != null ? $"SHGImage@{roiTs}" : "none (whole-frame fallback metric)",
-                ["thresholds"] = $"poll={cfg.PollSeconds}s, noData={cfg.NoDataMinutes}min, drop<{cfg.SpotDropRatio:P0}, baseline={cfg.BaselineFrames}"
+                ["roi"] = ts != null ? $"{tag}@{ts}" : $"{tag} (none saved; whole-frame fallback metric)",
+                ["thresholds"] = $"poll={cfg.PollSeconds}s, noData={cfg.NoDataMinutes}min, drop<{cfg.SpotDropRatio:P0}, baseline={cfg.BaselineFrames}, consecLow={cfg.ConsecutiveLowToAlarm}"
             }.ToJsonString();
         }
         public static string StopMonitor() => new JsonObject { ["result"] = DataMonitor.Stop() }.ToJsonString();
