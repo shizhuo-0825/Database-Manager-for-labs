@@ -15,19 +15,23 @@ namespace DXApplication2.Common.Agent
         {
             var plot = new Plot();
             var data = BuildData(spec);
-            var cfg = PlotConfigStore.Load();                 // 复用面板里的参数
+            var cfg = PlotConfigStore.Load();
 
-            string type = (string?)spec["type"] ?? "line";
-            IPlotRenderer r = type == "scatter"
-                ? new ScatterPlotRenderer()
-                : new LinePlotRenderer();
+            string type = ((string?)spec["type"] ?? "line").ToLowerInvariant();
+            IPlotRenderer r = type switch
+            {
+                "scatter" => new ScatterPlotRenderer(),
+                "polar" => new PolarPlotRenderer(false),
+                "polar_filled" => new PolarPlotRenderer(true),
+                _ => new LinePlotRenderer()
+            };
+            r.Render(plot, data, cfg);
 
-            r.Render(plot, data, cfg);                        // 走现有渲染管线(样式一致)
+            if ((string?)spec["title"] is { Length: > 0 } t) plot.Title(t);
 
-            if ((string?)spec["title"] is { Length: > 0 } t)  // 渲染器不设标题,这里补
-                plot.Title(t);
-
-            return plot.GetImage(820, 500).GetImageBytes();   // PNG
+            int w = 820, h = 500;
+            if (type.StartsWith("polar")) { w = 600; h = 600; }   // 极坐标正方,圆不变形
+            return plot.GetImage(w, h).GetImageBytes();
         }
         public static byte[] RenderMatrixPng(JsonObject spec)
         {

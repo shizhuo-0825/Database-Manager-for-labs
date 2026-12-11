@@ -196,7 +196,7 @@ namespace DXApplication2.Common.Agent
                 ["type"] = "object",
                 ["properties"] = new JsonObject
                 {
-                    ["type"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "line", "scatter" } },
+                    ["type"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "line", "scatter", "polar", "polar_filled" } },
                     ["title"] = new JsonObject { ["type"] = "string" },
                     ["xlabel"] = new JsonObject { ["type"] = "string" },
                     ["ylabel"] = new JsonObject { ["type"] = "string" },
@@ -287,7 +287,7 @@ namespace DXApplication2.Common.Agent
         new JsonObject
         {
             ["name"] = "plot_series",
-            ["description"] = "Render a chart inline in the chat (PNG), using the app's current plot style. Compute the data yourself first (run_sql with GROUP BY/filters as needed), then pass explicit x/y arrays — not field names. E.g. intensity-vs-temperature at a fixed polarizer angle, or max-intensity per temperature.",
+            ["description"] = "内联画图(App 风格,显示在对话里)。type: line/scatter/polar/polar_filled。先自己用 run_sql 算好,传 series 的 x/y 数组。极坐标曲线用 polar/polar_filled:每条 series 的 x=角度(度)、y=强度(半径)。这是 SHG 偏振曲线的标准画法。",
             ["input_schema"] = PlotSchema()
         },
         new JsonObject{["name"]="remember",["description"]="把需要跨会话长期记住的事实/偏好/结论存进记忆(样品命名约定、哪个 group 是好数据、单位偏好等)。别存闲聊。",
@@ -339,13 +339,52 @@ namespace DXApplication2.Common.Agent
             return key;
         }
         private readonly JsonArray _messages = new();
-        
+        private void SanitizeHistory()
+        {
+            for (int i = 0; i < _messages.Count; i++)
+            {
+                if (_messages[i] is not JsonObject msg) continue;
+                if ((string?)msg["role"] != "assistant" || msg["content"] is not JsonArray content) continue;
+
+                var ids = content.OfType<JsonObject>()
+                    .Where(b => (string?)b["type"] == "tool_use")
+                    .Select(b => (string?)b["id"]).Where(s => s is not null).Select(s => s!).ToList();
+                if (ids.Count == 0) continue;
+
+                var provided = new HashSet<string>();
+                JsonArray resultArr;
+                if (i + 1 < _messages.Count && _messages[i + 1] is JsonObject next &&
+                    (string?)next["role"] == "user" && next["content"] is JsonArray ca &&
+                    ca.OfType<JsonObject>().Any(b => (string?)b["type"] == "tool_result"))
+                {
+                    resultArr = ca;
+                    foreach (var b in ca.OfType<JsonObject>())
+                        if ((string?)b["type"] == "tool_result" && (string?)b["tool_use_id"] is string tid)
+                            provided.Add(tid);
+                }
+                else
+                {
+                    resultArr = new JsonArray();
+                    _messages.Insert(i + 1, new JsonObject { ["role"] = "user", ["content"] = resultArr });
+                }
+
+                foreach (var id in ids)
+                    if (!provided.Contains(id))
+                        resultArr.Add(new JsonObject
+                        {
+                            ["type"] = "tool_result",
+                            ["tool_use_id"] = id,
+                            ["content"] = "{\"error\":\"tool result missing (recovered)\"}"
+                        });
+            }
+        }
         public void ResetConversation() => _messages.Clear();
         public async Task<string> AskAsync(string userQuestion, Action<string>? onTrace = null, Action<string>? onImage = null)
         {
             var apiKey = ResolveApiKey(); _onImage = onImage;
             var sys = SystemPrompt + AgentMemoryStore.AsPromptBlock();   // ← 新增:带上记忆
             _messages.Add(new JsonObject { ["role"] = "user", ["content"] = userQuestion });
+            SanitizeHistory();   
             for (int iter = 0; iter < _cfg.MaxIterations; iter++)
             {
                 var body = new JsonObject
@@ -358,14 +397,19 @@ namespace DXApplication2.Common.Agent
                 };
                 if (_cfg.Thinking) body["thinking"] = new JsonObject { ["type"] = "enabled" };   // ← 新增
 
-                using var req = new HttpRequestMessage(HttpMethod.Post, _cfg.BaseUrl);
-                req.Headers.Add("x-api-key", apiKey);
-                req.Headers.Add("anthropic-version", "2023-06-01");
-                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-
-                using var resp = await Http.SendAsync(req);
-                var txt = await resp.Content.ReadAsStringAsync();
-                if (!resp.IsSuccessStatusCode) return $"[API error {(int)resp.StatusCode}] {txt}";
+                HttpResponseMessage? resp = null;
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Post, _cfg.BaseUrl);
+                    req.Headers.Add("x-api-key", apiKey);
+                    req.Headers.Add("anthropic-version", "2023-06-01");
+                    req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+                    try { resp = await Http.SendAsync(req); break; }
+                    catch (HttpRequestException) when (attempt < 2) { await Task.Delay(700); }  // DNS/网络抖动,重试
+                }
+                using var _resp = resp!;
+                var txt = await _resp.Content.ReadAsStringAsync();
+                if (!_resp.IsSuccessStatusCode) return $"[API error {(int)_resp.StatusCode}] {txt}";
 
                 var root = JsonNode.Parse(txt)?.AsObject();
                 var content = root?["content"]?.AsArray();
@@ -380,18 +424,21 @@ namespace DXApplication2.Common.Agent
                     foreach (var block in content)
                     {
                         if ((string?)block!["type"] != "tool_use") continue;
-                        var name = (string)block["name"]!;
-                        var input = block["input"]!.AsObject();
-                        var id = (string)block["id"]!;
-                        onTrace?.Invoke($"[tool] {name} {input.ToJsonString()}");
-                        var result = await Dispatch(name, input);
-                        onTrace?.Invoke($"[result] {(result.Length > 400 ? result[..400] + "…" : result)}");
-                        results.Add(new JsonObject
+                        var id = (string?)block["id"] ?? "";
+                        var name = (string?)block["name"] ?? "";
+                        var input = block["input"] as JsonObject ?? new JsonObject();   // ← 无参工具容错,不再 NRE
+                        string result;
+                        try
                         {
-                            ["type"] = "tool_result",
-                            ["tool_use_id"] = id,
-                            ["content"] = result
-                        });
+                            onTrace?.Invoke($"[tool] {name} {input.ToJsonString()}");
+                            result = await Dispatch(name, input);
+                            onTrace?.Invoke($"[result] {(result.Length > 400 ? result[..400] + "…" : result)}");  // ← 挪进 try
+                        }
+                        catch (Exception ex)
+                        {
+                            result = JsonSerializer.Serialize(new { error = ex.Message });
+                        }
+                        results.Add(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = id, ["content"] = result });
                     }
                     _messages.Add(new JsonObject { ["role"] = "user", ["content"] = results });
                     continue;
