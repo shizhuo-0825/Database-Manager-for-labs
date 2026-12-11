@@ -151,7 +151,8 @@ namespace DXApplication2.Common.Agent
                 "- To make a chart: compute the data yourself (run_sql with GROUP BY/filters as needed), then call plot_series with explicit x/y arrays. The chart is shown to the user automatically — don't dump raw numbers unless asked. Note: anything using intensity/Result needs ResultQuantity to be filled; if it's NULL, say so instead of plotting empty data." +
             "You can inspect the raw .asc camera frames behind records. Start with load_frame to get the frame's size, global background/σ/saturation/dynamic-range and its 8×8 and 16×16 binned fingerprints (read the fingerprint to see spatial structure directly). To check whether a specific block is abnormal, use frame_binning at the scale you want and frame_anomaly — note its z-scores are relative to the same frame's other cells, so a frame with intrinsic structure can self-flag; to decide whether something changed, compare against other frames. When the whole frame looks dead, read frame_stats: structure_mad collapsing toward noise_floor means no structure (likely no signal). To quantify the real SHG signal, use roi_signal (uses the saved SHGImage ROI). All frames are raw, un-preprocessed counts (preprocessing would erase the very artifacts you are hunting, e.g. cosmic rays). Get record_ids via find_groups/get_series. Report concretely: which block, what symptom, likely cause." +
             "When the user asks you to watch / keep an eye on / 监控 a measurement, resolve the run with find_groups or get_series, then call start_monitor with that group_id (or a folder/record_id the user names). After arming, tell the user plainly: which folder is being watched, which alert channels are active (if the result says channels=NONE, warn them that no email/WeChat is configured and alerts won't be sent until they fill monitor_config.json), whether an SHGImage ROI is in use, and the thresholds. It alerts on signal drop and on a long gap with no new data. Use monitor_status to report current state, and stop_monitor to stop. Monitoring keeps running in the app even after this chat window is closed; it stops only on stop_monitor or when the app closes."+
-            "When you need current or external information (literature, material parameters, news, anything not in the database), call web_lookup with a search query. It returns an answer with source links.";
+            "When you need current or external information (literature, material parameters, news, anything not in the database), call web_lookup with a search query. It returns an answer with source links."+
+            "You have a persistent memory across sessions, shown under \"## Persistent memory\". Use remember to save a durable note, recall to search, forget to remove by id. Save what the user asks you to remember and stable facts you'll need next time (naming conventions, which group is good data, unit preferences); never save transient chit-chat.";
 
         private static JsonArray ToolsSchema()
         {
@@ -235,7 +236,7 @@ namespace DXApplication2.Common.Agent
         new JsonObject{["name"]="frame_anomaly",["description"]="自异常:binning 后找本帧内突出的格子(含索引)+ 孤立尖峰数 + 无结构指标。bin 省略=自动。",
           ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["record_id"]=new JsonObject{["type"]="integer"},["bin"]=new JsonObject{["type"]="integer"}},["required"]=new JsonArray{"record_id"}}},
         new JsonObject{["name"]="roi_signal",["description"]="用已保存的 ROI(默认 SHGImage,active 优先否则最新)算 ROI 内积分/峰值/SNR 与 ROI 外本底。",
-          ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["record_id"]=new JsonObject{["type"]="integer"},["tag"]=new JsonObject{["type"]="string"}},["required"]=new JsonArray{"record_id"}}},
+          ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["record_id"]=new JsonObject{["type"]="integer"},["tag"]=new JsonObject{["type"]="string"},["timestamp"]=new JsonObject{["type"]="string"}},["required"]=new JsonArray{"record_id"}}},
         new JsonObject{["name"]="make_gif",["description"]="生成 GIF 动画。给 group_id=自动按偏振分 co/cross 两个;给 record_ids=按给定顺序合成一个(任意组合)。可调 fps(1-60,默认10)。",
           ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{
             ["group_id"]=new JsonObject{["type"]="integer"},
@@ -254,13 +255,24 @@ namespace DXApplication2.Common.Agent
                 ["required"] = new JsonArray { "query" }
                 }
             },
+        // list_rois
+        new JsonObject{["name"]="list_rois",["description"]="列出所有已保存 ROI(tag=PSHG/RaSHG/SHGImage/Background,各自时间戳 + 当前 active)。选具体 ROI 喂给 roi_signal 或 start_monitor 前先调它。",
+            ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{},["required"]=new JsonArray{}}},
+        new JsonObject{["name"]="update_database",
+            ["description"]="增量更新数据库:扫描数据文件夹、导入新增/改动的 CSV 并刷新界面,等同点 Update。可给 folder,不给则默认全部更新。",
+            ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["folder"]=new JsonObject{["type"]="string"}},["required"]=new JsonArray{}}},
         new JsonObject
         {
             ["name"] = "plot_series",
             ["description"] = "Render a chart inline in the chat (PNG), using the app's current plot style. Compute the data yourself first (run_sql with GROUP BY/filters as needed), then pass explicit x/y arrays — not field names. E.g. intensity-vs-temperature at a fixed polarizer angle, or max-intensity per temperature.",
             ["input_schema"] = PlotSchema()
-        }
-
+        },
+        new JsonObject{["name"]="remember",["description"]="把需要跨会话长期记住的事实/偏好/结论存进记忆(样品命名约定、哪个 group 是好数据、单位偏好等)。别存闲聊。",
+            ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["text"]=new JsonObject{["type"]="string"}},["required"]=new JsonArray{"text"}}},
+        new JsonObject{["name"]="recall",["description"]="列出已保存的长期记忆,可选关键词过滤。",
+            ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["query"]=new JsonObject{["type"]="string"}},["required"]=new JsonArray{}}},
+        new JsonObject{["name"]="forget",["description"]="按 id 删除一条长期记忆。",
+            ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["id"]=new JsonObject{["type"]="integer"}},["required"]=new JsonArray{"id"}}},
     };
         }
         
@@ -282,17 +294,16 @@ namespace DXApplication2.Common.Agent
         public void ResetConversation() => _messages.Clear();
         public async Task<string> AskAsync(string userQuestion, Action<string>? onTrace = null, Action<string>? onImage = null)
         {
-            var apiKey = ResolveApiKey();
-            _onImage = onImage;
+            var apiKey = ResolveApiKey(); _onImage = onImage;
+            var sys = SystemPrompt + AgentMemoryStore.AsPromptBlock();   // ← 新增:带上记忆
             _messages.Add(new JsonObject { ["role"] = "user", ["content"] = userQuestion });
-
             for (int iter = 0; iter < _cfg.MaxIterations; iter++)
             {
                 var body = new JsonObject
                 {
                     ["model"] = _cfg.Model,
                     ["max_tokens"] = _cfg.MaxTokens,
-                    ["system"] = SystemPrompt,
+                    ["system"] = sys,                                        // ← 用 sys
                     ["tools"] = ToolsSchema(),
                     ["messages"] = _messages.DeepClone()
                 };
@@ -375,7 +386,8 @@ namespace DXApplication2.Common.Agent
                     case "frame_stats": return await AgentImageTools.FrameStatsAsync((int)input["record_id"]!, (int?)input["r0"], (int?)input["r1"], (int?)input["c0"], (int?)input["c1"]);
                     case "frame_binning": return await AgentImageTools.FrameBinningAsync((int)input["record_id"]!, (int)input["bin"]!);
                     case "frame_anomaly": return await AgentImageTools.FrameAnomalyAsync((int)input["record_id"]!, (int?)input["bin"]);
-                    case "roi_signal": return await AgentImageTools.RoiSignalAsync((int)input["record_id"]!, (string?)input["tag"]);
+                    case "list_rois": return AgentImageTools.ListRois();
+                    case "roi_signal": return await AgentImageTools.RoiSignalAsync((int)input["record_id"]!, (string?)input["tag"], (string?)input["timestamp"]);
                     case "make_gif":
                         {
                             var ids = (input["record_ids"] as JsonArray)?.Select(x => (int)x!).ToArray();
@@ -389,6 +401,18 @@ namespace DXApplication2.Common.Agent
                         return await AgentTools.FindGroupsAsync(input["query"]!.GetValue<string>());
                     case "web_lookup":
                         return await WebTools.LookupAsync((string)input["query"]!);
+                    case "update_database":
+                        if (AgentHooks.UpdateDatabase == null) return "{\"error\":\"update not wired\"}";
+                        return await AgentHooks.UpdateDatabase((string?)input["folder"]);
+                    case "remember": { var it = AgentMemoryStore.Add((string)input["text"]!); return JsonSerializer.Serialize(new { ok = true, id = it.Id }); }
+                    case "recall":
+                        {
+                            var q = ((string?)input["query"] ?? "").Trim();
+                            var ms = AgentMemoryStore.All().Where(x => q == "" || x.Text.Contains(q, StringComparison.OrdinalIgnoreCase))
+                                   .Select(x => new { x.Id, x.Text, x.Created });
+                            return JsonSerializer.Serialize(new { memories = ms });
+                        }
+                    case "forget": return JsonSerializer.Serialize(new { deleted = AgentMemoryStore.Delete((int)input["id"]!) });
                     default: return $"{{\"error\":\"unknown tool {name}\"}}";
                 }
             }

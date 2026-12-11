@@ -1,29 +1,30 @@
 ﻿using DevExpress.Mvvm;
-using DevExpress.Mvvm.POCO;
-using System;
-using System.Windows;
-using DXApplication2.Common.Models;
-using DXApplication2.Common.Data;
-using MessageBox = System.Windows.MessageBox;
-using DXApplication2.Main.Views;   // ← 加这个 using
-using System.Linq;
-using System.Collections.Generic;
-using DXApplication2.Main.Services;
-using System.Threading.Tasks;
-using Microsoft.EntityFrameworkCore;
-using System.Diagnostics;
-using DXApplication2.Common.Messages;
 using DevExpress.Mvvm.ModuleInjection;
-using DXApplication2.Common;
-using DXApplication2.Common.Processing;
+using DevExpress.Mvvm.POCO;
 using DevExpress.Xpf.Core;
-using System.Threading;
+using DXApplication2.Common;
+using DXApplication2.Common.Data;
 using DXApplication2.Common.IO;
+using DXApplication2.Common.Messages;
+using DXApplication2.Common.Models;
+using DXApplication2.Common.Processing;
 using DXApplication2.Common.Roi;
+using DXApplication2.Common.Agent;
+using DXApplication2.Main.Services;
+using DXApplication2.Main.Views;   // ← 加这个 using
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
 using AppModules = DXApplication2.Common.Modules;   // 跟 Bootstrapper 一致
+using MessageBox = System.Windows.MessageBox;
 // ...
 
 
@@ -119,7 +120,20 @@ namespace DXApplication2.Main.ViewModels
             PolarHeatmapCommand = new DelegateCommand(ExecutePolarHeatmap);
             ContourCommand = new DelegateCommand(ExecuteContour);
             PolarContourCommand = new DelegateCommand(ExecutePolarContour);
-
+            AgentHooks.UpdateDatabase = async folder =>
+            {
+                try
+                {
+                    await new ImportService().IncrementalImportAsync();   // ← 和 Update 按钮完全同一套
+                    Application.Current.Dispatcher.Invoke(() =>
+                        Messenger.Default.Send(new RefreshCurrentModuleMessage { FolderPath = _currentFolder }));
+                    return "updated (incremental import complete)";
+                }
+                catch (Exception ex)
+                {
+                    return "update failed: " + ex.Message;
+                }
+            };
             OpenAgentCommand = new DelegateCommand(() =>
             {
                 if (_agentWindow == null || !_agentWindow.IsVisible)

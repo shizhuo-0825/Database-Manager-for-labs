@@ -22,7 +22,7 @@ namespace DXApplication2.Common.Agent
         static readonly HashSet<string> _seen = new();
         static readonly List<double> _baseline = new();
         static string _lastStatus = "stopped";
-
+        static string _roiTag = "", _roiTs = "";
         public static bool IsRunning { get { lock (_lock) return _running; } }
         public static string Status
         {
@@ -34,12 +34,14 @@ namespace DXApplication2.Common.Agent
             }
         }
 
-        public static string Start(string folder)
+        public static string Start(string folder, string? roiTag = null, string? roiTs = null)
         {
             lock (_lock)
             {
-                if (!Directory.Exists(folder)) return $"folder not found: {folder}";
                 var cfg = MonitorConfigStore.Load();
+                _roiTag = string.IsNullOrEmpty(roiTag) ? cfg.RoiTag : roiTag!;
+                _roiTs = string.IsNullOrEmpty(roiTs) ? cfg.RoiTimestamp : roiTs!;
+                if (!Directory.Exists(folder)) return $"folder not found: {folder}";
                 _folder = folder; _lastDataAt = DateTime.Now;
                 _running = true; _stopNotified = false; _signalAlarmed = false; _lowStreak = 0;
                 _seen.Clear(); _baseline.Clear();
@@ -145,8 +147,10 @@ namespace DXApplication2.Common.Agent
         static double Metric(string ascPath)
         {
             var m = AscMatrixReader.Read(ascPath);
-            var ts = ActiveRoiState.Get(RoiTags.SHGImage) ?? RoiStore.ListTimestamps(RoiTags.SHGImage).FirstOrDefault();
-            if (ts != null) { var roi = RoiStore.Load(RoiTags.SHGImage, ts); if (roi != null) return Math.Max(0, FrameAnalysis.Roi(m, roi.RowStart, roi.RowEnd, roi.ColStart, roi.ColEnd).Signal); }
+            string tag = string.IsNullOrEmpty(_roiTag) ? RoiTags.SHGImage : _roiTag;
+            string? ts = !string.IsNullOrEmpty(_roiTs) ? _roiTs
+                         : (ActiveRoiState.Get(tag) ?? RoiStore.ListTimestamps(tag).FirstOrDefault());
+            if (ts != null) { var roi = RoiStore.Load(tag, ts); if (roi != null) return Math.Max(0, FrameAnalysis.Roi(m, roi.RowStart, roi.RowEnd, roi.ColStart, roi.ColEnd).Signal); }
             var s = FrameAnalysis.Stats(m); return Math.Max(0, s.Max - s.Median);
         }
 

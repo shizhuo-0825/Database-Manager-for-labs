@@ -18,6 +18,8 @@ namespace DXApplication2.Common.Agent
         public int NoDataMinutes { get; set; } = 10;       // 测完/停止判定
         public int BaselineFrames { get; set; } = 10;
         public double SpotDropRatio { get; set; } = 0.3;
+        public string RoiTag { get; set; } = "SHGImage";
+        public string RoiTimestamp { get; set; } = "";   // 空=active/最新
         public int ConsecutiveLowToAlarm { get; set; } = 5; // 连续几帧低才算候选
     }
 

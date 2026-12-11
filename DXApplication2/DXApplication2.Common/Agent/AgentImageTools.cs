@@ -25,7 +25,21 @@ namespace DXApplication2.Common.Agent
         }
         static JsonArray Grid(double[,] g) { var o = new JsonArray(); int R = g.GetLength(0), C = g.GetLength(1); for (int i = 0; i < R; i++) { var r = new JsonArray(); for (int j = 0; j < C; j++) r.Add(Math.Round(g[i, j], 1)); o.Add(r); } return o; }
         static string Err(string? m) => new JsonObject { ["error"] = m ?? "unknown" }.ToJsonString();
-
+        public static string ListRois()
+        {
+            var arr = new JsonArray();
+            foreach (var tag in RoiTags.All)
+            {
+                var tss = RoiStore.ListTimestamps(tag);
+                arr.Add(new JsonObject
+                {
+                    ["tag"] = tag,
+                    ["active"] = ActiveRoiState.Get(tag),
+                    ["timestamps"] = new JsonArray(tss.Select(t => (JsonNode)t).ToArray())
+                });
+            }
+            return new JsonObject { ["rois"] = arr }.ToJsonString();
+        }
         public static async Task<string> LoadFrameAsync(int recordId)
         {
             var (m, path, err) = await LoadMatrixAsync(recordId); if (m == null) return Err(err);
@@ -48,6 +62,7 @@ namespace DXApplication2.Common.Agent
                 ["note"] = "原始计数(未预处理)。fingerprint 每格=块均值,行从上到下。"
             }.ToJsonString();
         }
+
         public static async Task<string> FrameStatsAsync(int recordId, int? r0, int? r1, int? c0, int? c1)
         {
             var (m, _, err) = await LoadMatrixAsync(recordId); if (m == null) return Err(err);
@@ -105,11 +120,12 @@ namespace DXApplication2.Common.Agent
                 ["hint"] = "z 是相对本帧其它格子;本帧自带结构会误报,判定'变化'用基线对比。structure_mad≈noise_floor 近似无结构(可能没信号)。spike_count>0 多为宇宙线。"
             }.ToJsonString();
         }
-        public static async Task<string> RoiSignalAsync(int recordId, string? tag)
+        public static async Task<string> RoiSignalAsync(int recordId, string? tag, string? timestamp)
         {
             var (m, _, err) = await LoadMatrixAsync(recordId); if (m == null) return Err(err);
             string t = string.IsNullOrEmpty(tag) ? RoiTags.SHGImage : tag!;
-            string? ts = ActiveRoiState.Get(t) ?? RoiStore.ListTimestamps(t).FirstOrDefault();
+            string? ts = !string.IsNullOrEmpty(timestamp) ? timestamp
+                         : (ActiveRoiState.Get(t) ?? RoiStore.ListTimestamps(t).FirstOrDefault());
             if (ts == null) return Err($"no ROI for tag {t}");
             var roi = RoiStore.Load(t, ts); if (roi == null) return Err($"ROI load failed {t}@{ts}");
             var r = FrameAnalysis.Roi(m, roi.RowStart, roi.RowEnd, roi.ColStart, roi.ColEnd);
