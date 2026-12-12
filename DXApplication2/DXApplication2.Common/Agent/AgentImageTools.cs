@@ -180,20 +180,31 @@ namespace DXApplication2.Common.Agent
                 ["hint"] = "z 是相对本帧其它格子;本帧自带结构会误报,判定'变化'用基线对比。structure_mad≈noise_floor 近似无结构(可能没信号)。spike_count>0 多为宇宙线。"
             }.ToJsonString();
         }
-        public static async Task<string> RoiSignalAsync(int recordId, string? tag, string? timestamp)
+        public static async Task<string> RoiSignalAsync(int recordId, string? tag, string? timestamp,
+                                               int? r0, int? r1, int? c0, int? c1)
         {
             var (m, _, err) = await LoadMatrixAsync(recordId); if (m == null) return Err(err);
-            string t = string.IsNullOrEmpty(tag) ? RoiTags.SHGImage : tag!;
-            string? ts = !string.IsNullOrEmpty(timestamp) ? timestamp
-                         : (ActiveRoiState.Get(t) ?? RoiStore.ListTimestamps(t).FirstOrDefault());
-            if (ts == null) return Err($"no ROI for tag {t}");
-            var roi = RoiStore.Load(t, ts); if (roi == null) return Err($"ROI load failed {t}@{ts}");
-            var r = FrameAnalysis.Roi(m, roi.RowStart, roi.RowEnd, roi.ColStart, roi.ColEnd);
+
+            FrameAnalysis.RoiResult r; string source;
+            if (r0.HasValue && r1.HasValue && c0.HasValue && c1.HasValue)   // ← agent 自己裁的矩形
+            {
+                r = FrameAnalysis.Roi(m, r0.Value, r1.Value, c0.Value, c1.Value);
+                source = "custom-rect";
+            }
+            else
+            {
+                string t = string.IsNullOrEmpty(tag) ? RoiTags.SHGImage : tag!;
+                string? ts = !string.IsNullOrEmpty(timestamp) ? timestamp
+                             : (ActiveRoiState.Get(t) ?? RoiStore.ListTimestamps(t).FirstOrDefault());
+                if (ts == null) return Err($"no ROI for tag {t}; 或传 r0/r1/c0/c1 用自定义矩形");
+                var roi = RoiStore.Load(t, ts); if (roi == null) return Err($"ROI load failed {t}@{ts}");
+                r = FrameAnalysis.Roi(m, roi.RowStart, roi.RowEnd, roi.ColStart, roi.ColEnd);
+                source = $"{t}@{ts}";
+            }
             return new JsonObject
             {
                 ["record_id"] = recordId,
-                ["roi_tag"] = t,
-                ["roi_timestamp"] = ts,
+                ["roi_source"] = source,
                 ["roi"] = new JsonArray { r.RowStart, r.RowEnd, r.ColStart, r.ColEnd },
                 ["area"] = r.Area,
                 ["peak"] = Math.Round(r.Peak, 1),

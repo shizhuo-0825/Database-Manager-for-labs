@@ -23,77 +23,62 @@ namespace DXApplication2.Main.Services
         {
             using var db = new AppDbContext();
 
-            var folderPath = await db.DataFolders
-               .OrderByDescending(f => f.Id)
-               .Select(f => f.FolderPath)
-               .FirstOrDefaultAsync();
+            // 所有已登记文件夹，而不是只取最近一个
+            var folderPaths = await db.DataFolders
+                .Select(f => f.FolderPath)
+                .Where(p => !string.IsNullOrEmpty(p))
+                .ToListAsync();
 
-            if (string.IsNullOrEmpty(folderPath))
+            if (folderPaths.Count == 0)
                 return;
 
-            await using var transaction =
-                await db.Database.BeginTransactionAsync();
+            await using var transaction = await db.Database.BeginTransactionAsync();
 
             try
             {
-                // 找当前Folder下面所有Group
-                var groups = await db.DataGroups
-                    .Where(g => g.CsvPath.StartsWith(folderPath))
-                    .ToListAsync();
-                
+                // 找出“位于任一已登记文件夹子树下”的所有 Group（父/子重叠也只算一次）
+                var allGroups = await db.DataGroups.ToListAsync();
+                var groups = allGroups
+                    .Where(g => folderPaths.Any(fp =>
+                        g.CsvPath.StartsWith(fp, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
 
                 if (groups.Count > 0)
                 {
-                    var groupIds = groups
-                        .Select(g => g.Id)
-                        .ToList();
+                    var groupIds = groups.Select(g => g.Id).ToList();
+
                     var records = await db.DataRecords
-                           .Where(x => groupIds.Contains(x.DataGroupId))
-                           .ToListAsync();
+                        .Where(x => groupIds.Contains(x.DataGroupId))
+                        .ToListAsync();
+                    var recordIds = records.Select(r => r.Id).ToList();
 
-                    var recordIds = records
-                        .Select(r => r.Id)
-                        .ToList();
-
-
-                    // 删除 CollectionMember
+                    // CollectionMember
                     var members = await db.CollectionMembers
                         .Where(x => groupIds.Contains(x.DataGroupId))
                         .ToListAsync();
-
                     db.CollectionMembers.RemoveRange(members);
 
-
-
-                    // 删除 ExperimentType关联
+                    // ExperimentType 关联
                     var types = await db.GroupExperimentTypes
                         .Where(x => groupIds.Contains(x.DataGroupId))
                         .ToListAsync();
-
                     db.GroupExperimentTypes.RemoveRange(types);
 
-
-
-                    // 删除 Analysis
-                   
-
+                    // Analysis
                     var analyses = await db.AnalysisParamss
-                    .Where(a => recordIds.Contains(a.DataRecordId))
-                    .ToListAsync();
-
+                        .Where(a => recordIds.Contains(a.DataRecordId))
+                        .ToListAsync();
                     db.AnalysisParamss.RemoveRange(analyses);
+
                     db.DataRecords.RemoveRange(records);
                     db.DataGroups.RemoveRange(groups);
-
 
                     await db.SaveChangesAsync();
                 }
 
-
                 await transaction.CommitAsync();
 
-
-                // 清理完成后重新导入
+                // 清理完成后重新导入（IncrementalImportAsync 现在也会扫全部文件夹）
                 await IncrementalImportAsync();
             }
             catch
@@ -282,155 +267,104 @@ namespace DXApplication2.Main.Services
         {
             using var db = new AppDbContext();
 
-            var folderPath = await db.DataFolders
-               .OrderByDescending(f => f.Id)
-               .Select(f => f.FolderPath)
-               .FirstOrDefaultAsync();
+            // ① 扫“所有”已登记文件夹，而不是只取最近一个
+            var folderPaths = await db.DataFolders
+                .Select(f => f.FolderPath)
+                .ToListAsync();
 
-            if (string.IsNullOrEmpty(folderPath))
+            if (folderPaths.Count == 0)
                 return;
 
             var experimentTypes = await db.ExperimentTypes
-                            .AsNoTracking()
-                            .ToListAsync();
-            var csvFiles = await FindDatabaseCsvFilesAsync(folderPath);
-            var recentGroups = await db.DataGroups
-                .OrderByDescending(g => g.ExperimentDate)
-                .Take(3)
+                .AsNoTracking()
                 .ToListAsync();
+
+            // 汇总所有文件夹下的 database.csv；父/子都登记时去重
+            var csvFiles = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folderPath in folderPaths)
+            {
+                if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+                    continue;
+
+                foreach (var csv in await FindDatabaseCsvFilesAsync(folderPath))
+                    if (seen.Add(csv))
+                        csvFiles.Add(csv);
+            }
+
             foreach (var csv in csvFiles)
             {
                 var hash = await CalculateCsvHashAsync(csv);
 
-                Console.WriteLine($"{csv}\n{hash}");// for test
-
-                var matched = recentGroups.FirstOrDefault(g => g.CsvHash == hash);
-                if (matched != null)
-                {
-                    if (matched.CsvPath != csv)
-                    {
-                        matched.CsvPath = csv;
-                        await db.SaveChangesAsync();
-                    }
-                    continue;
-                }
-
+                // ② 身份一律以 CsvPath 为准：同路径且 hash 没变 → 跳过
                 var oldGroup = await db.DataGroups
-                        .FirstOrDefaultAsync(x => x.CsvPath == csv);
+                    .FirstOrDefaultAsync(x => x.CsvPath == csv);
 
-
-                if (oldGroup != null &&
-                   oldGroup.CsvHash == hash)
-                {
+                if (oldGroup != null && oldGroup.CsvHash == hash)
                     continue;
+                if (oldGroup == null)
+                {
+                    var moved = (await db.DataGroups
+                            .Where(g => g.CsvHash == hash)
+                            .ToListAsync())
+                        .FirstOrDefault(g =>
+                            !string.IsNullOrEmpty(g.CsvPath) && !File.Exists(g.CsvPath));
+
+                    if (moved != null)
+                    {
+                        moved.CsvPath = csv;
+                        await db.SaveChangesAsync();
+                        continue;
+                    }
                 }
-
                 var directory = Path.GetDirectoryName(csv);
-
                 if (directory == null) continue;
 
-
                 var fields = directory
-                    .Split(
-                        Path.DirectorySeparatorChar,
-                        StringSplitOptions.RemoveEmptyEntries)
-                    .SelectMany(x =>
-                        x.Split('_',
-                            StringSplitOptions.RemoveEmptyEntries))
+                    .Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)
+                    .SelectMany(x => x.Split('_', StringSplitOptions.RemoveEmptyEntries))
                     .ToList();
 
-
-                // 找日期
+                // 找日期（目录名里 yyyyMMdd）
                 int dateIndex = -1;
                 DateTime experimentDate = default;
-
                 for (int i = fields.Count - 1; i >= 0; i--)
                 {
                     if (Regex.IsMatch(fields[i], @"^\d{8}$") &&
-                        DateTime.TryParseExact(
-                            fields[i],
-                            "yyyyMMdd",
-                            null,
-                            System.Globalization.DateTimeStyles.None,
-                            out experimentDate))
+                        DateTime.TryParseExact(fields[i], "yyyyMMdd", null,
+                            System.Globalization.DateTimeStyles.None, out experimentDate))
                     {
                         dateIndex = i;
                         break;
                     }
                 }
+                if (dateIndex < 0) continue; // 没日期，不导入
 
-
-                // 没日期，不导入
-                if (dateIndex < 0) continue;
-                Debug.WriteLine("========== Fields ==========");
-
-                foreach (var f in fields)
-                {
-                    Debug.WriteLine($"[{f}]");
-                }
-
-                Debug.WriteLine("========== Experiment Types ==========");
-
-                foreach (var t in experimentTypes)
-                {
-                    Debug.WriteLine($"[{t.Name}]");
-                }
-                foreach (var t in experimentTypes)
-                {
-                    foreach (var f in fields)
-                    {
-                        var equal = string.Equals(
-                            f,
-                            t.Name,
-                            StringComparison.OrdinalIgnoreCase);
-
-                        Debug.WriteLine(
-                            $"'{f}' == '{t.Name}' -> {equal}");
-                    }
-                }
-                // 匹配 ExperimentType
                 var matchedTypes = experimentTypes
-                    .Where(t =>
-                        fields.Any(f =>
-                            string.Equals(
-                                f,
-                                t.Name,
-                                StringComparison.OrdinalIgnoreCase)))
+                    .Where(t => fields.Any(f =>
+                        string.Equals(f, t.Name, StringComparison.OrdinalIgnoreCase)))
                     .ToList();
-                // 日期后面的作为 Material
+
                 var material = string.Join(" ",
-                        fields
-                            .Skip(dateIndex + 1)
-                            .Where(f => !matchedTypes.Any(t =>
-                string.Equals(f, t.Name, StringComparison.OrdinalIgnoreCase))));
+                    fields.Skip(dateIndex + 1)
+                          .Where(f => !matchedTypes.Any(t =>
+                              string.Equals(f, t.Name, StringComparison.OrdinalIgnoreCase))));
 
-                var group = new DataGroup
-                {
-                    Material = material,
-                    ExperimentDate = experimentDate,
-                    CsvPath = csv,
-                    CsvHash = hash
-                };
-
+                DataGroup group;
                 if (oldGroup != null)
                 {
-                    // CsvPath 已存在但 CsvHash 不一致：清理旧的 Records / Analyses / Types，
-                    // 复用旧 Group 实体并更新其字段和链接
+                    // 同路径但 hash 变了：清掉旧 Records/Analyses/Types，复用实体重导
                     var oldRecords = await db.DataRecords
-                        .Where(r => r.DataGroupId == oldGroup.Id)
-                        .ToListAsync();
-
+                        .Where(r => r.DataGroupId == oldGroup.Id).ToListAsync();
                     var oldRecordIds = oldRecords.Select(r => r.Id).ToList();
 
                     var oldAnalyses = await db.AnalysisParamss
-                        .Where(a => oldRecordIds.Contains(a.DataRecordId))
-                        .ToListAsync();
+                        .Where(a => oldRecordIds.Contains(a.DataRecordId)).ToListAsync();
                     db.AnalysisParamss.RemoveRange(oldAnalyses);
                     db.DataRecords.RemoveRange(oldRecords);
 
                     var oldTypes = await db.GroupExperimentTypes
-                        .Where(t => t.DataGroupId == oldGroup.Id)
-                        .ToListAsync();
+                        .Where(t => t.DataGroupId == oldGroup.Id).ToListAsync();
                     db.GroupExperimentTypes.RemoveRange(oldTypes);
 
                     oldGroup.Material = material;
@@ -449,28 +383,21 @@ namespace DXApplication2.Main.Services
                     };
                     db.DataGroups.Add(group);
                 }
+
                 foreach (var type in matchedTypes)
-                {
                     group.GroupExperimentTypes.Add(
-                        new GroupExperimentType
-                        {
-                            ExperimentTypeId = type.Id
-                        });
-                }
+                        new GroupExperimentType { ExperimentTypeId = type.Id });
+
                 if (!matchedTypes.Any())
                 {
-                    var noneType = experimentTypes
-                        .First(t => t.Name == "None");
-
-                    group.GroupExperimentTypes.Add(new GroupExperimentType
-                    {
-                        ExperimentTypeId = noneType.Id
-                    });
+                    var noneType = experimentTypes.First(t => t.Name == "None");
+                    group.GroupExperimentTypes.Add(
+                        new GroupExperimentType { ExperimentTypeId = noneType.Id });
                 }
 
-                await ImportCsvDataAsync(db, group,csv);
-
+                await ImportCsvDataAsync(db, group, csv);
             }
+
             await db.SaveChangesAsync();
         }
     }

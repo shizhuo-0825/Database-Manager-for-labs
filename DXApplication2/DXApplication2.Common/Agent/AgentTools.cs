@@ -258,8 +258,13 @@ namespace DXApplication2.Common.Agent
           ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["record_id"]=new JsonObject{["type"]="integer"},["bin"]=new JsonObject{["type"]="integer"}},["required"]=new JsonArray{"record_id","bin"}}},
         new JsonObject{["name"]="frame_anomaly",["description"]="自异常:binning 后找本帧内突出的格子(含索引)+ 孤立尖峰数 + 无结构指标。bin 省略=自动。",
           ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["record_id"]=new JsonObject{["type"]="integer"},["bin"]=new JsonObject{["type"]="integer"}},["required"]=new JsonArray{"record_id"}}},
-        new JsonObject{["name"]="roi_signal",["description"]="用已保存的 ROI(默认 SHGImage,active 优先否则最新)算 ROI 内积分/峰值/SNR 与 ROI 外本底。",
-          ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{["record_id"]=new JsonObject{["type"]="integer"},["tag"]=new JsonObject{["type"]="string"},["timestamp"]=new JsonObject{["type"]="string"}},["required"]=new JsonArray{"record_id"}}},
+        new JsonObject{["name"]="roi_signal",["description"]="量某记录的 ROI 信号:ROI 内积分/峰值/SNR + ROI 外本底。给 r0/r1/c0/c1 用你自己裁的矩形(行/列,原图坐标,0 在上);不给则用已存 ROI(tag 默认 SHGImage,active 优先否则最新)。先用 load_frame 指纹 / frame_anomaly 定位亮块,再据此裁矩形。",
+          ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{
+             ["record_id"]=new JsonObject{["type"]="integer"},
+             ["tag"]=new JsonObject{["type"]="string"},["timestamp"]=new JsonObject{["type"]="string"},
+             ["r0"]=new JsonObject{["type"]="integer"},["r1"]=new JsonObject{["type"]="integer"},
+             ["c0"]=new JsonObject{["type"]="integer"},["c1"]=new JsonObject{["type"]="integer"}},
+             ["required"]=new JsonArray{"record_id"}}},
         new JsonObject{["name"]="make_gif",["description"]="生成 GIF 动画。给 group_id=自动按偏振分 co/cross 两个;给 record_ids=按给定顺序合成一个(任意组合)。可调 fps(1-60,默认10)。",
           ["input_schema"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{
             ["group_id"]=new JsonObject{["type"]="integer"},
@@ -490,7 +495,9 @@ namespace DXApplication2.Common.Agent
                     case "frame_binning": return await AgentImageTools.FrameBinningAsync((int)input["record_id"]!, (int)input["bin"]!);
                     case "frame_anomaly": return await AgentImageTools.FrameAnomalyAsync((int)input["record_id"]!, (int?)input["bin"]);
                     case "list_rois": return AgentImageTools.ListRois();
-                    case "roi_signal": return await AgentImageTools.RoiSignalAsync((int)input["record_id"]!, (string?)input["tag"], (string?)input["timestamp"]);
+                    case "roi_signal":
+                        return await AgentImageTools.RoiSignalAsync((int)input["record_id"]!, (string?)input["tag"], (string?)input["timestamp"],
+                            (int?)input["r0"], (int?)input["r1"], (int?)input["c0"], (int?)input["c1"]);
                     case "make_gif":
                         {
                             var ids = (input["record_ids"] as JsonArray)?.Select(x => (int)x!).ToArray();

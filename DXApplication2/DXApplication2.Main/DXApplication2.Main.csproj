@@ -7,8 +7,8 @@
     <AssemblyName>DatabaseManager</AssemblyName>
     <ApplicationIcon>E:\projects\SHG\SHGManager\icon.ico</ApplicationIcon>
     <Version>2.2.2</Version>
-    <AssemblyVersion>2.2.2.0</AssemblyVersion>
-    <FileVersion>2.2.2.0</FileVersion>
+    <AssemblyVersion>2.2.2.3</AssemblyVersion>
+    <FileVersion>2.2.2.3</FileVersion>
     <Company>Light Matter Lab</Company>
     <Product>Database Manager</Product>
   </PropertyGroup>
